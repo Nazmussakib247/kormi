@@ -151,9 +151,9 @@ def screen(db, job, demo):
         ids = ", ".join(str(c.id) for c in candidates[start:start + PER_TASK])
         db.add(Task(
             run_id=run.id, number=number, title=f"CVs for {job.title}, group {number}"[:200], agent="recruiter", reviewer="hr_manager", depends_on=[],
-            brief=f"Read the CV of each of these candidates with read_cv: {ids}.\nThe requirements:\n{numbered(job)}\n\n"
-                  "Give each candidate one score_candidate action with one point for every requirement: yes, partly or no, and words copied exactly from the CV. "
-                  "When the CV does not show something, say no. In the document, sum up each candidate in two sentences: what is clear and what to ask in an interview.",
+            brief=f"Read the CV of each of these candidates: {ids}.\n\nThe job needs:\n{numbered(job)}\n\n"
+                  "Mark every point for every candidate with yes, partly or no, and copy the exact words of the CV that show it. "
+                  "When the CV does not show something, say no. Then sum up each candidate in two sentences: what is clear and what to ask in an interview.",
         ))
     return run
 

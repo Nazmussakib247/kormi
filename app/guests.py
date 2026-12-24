@@ -34,7 +34,7 @@ SAMPLES = [
 
 
 CVS = [
-    "Tania Akter\nMobile: 01700000001\nEmail: tania@example.com\nReligion: Not shown\n\nExperience\nTwo years building websites with Python and Django at a software company in Khulna.\n"
+    "Tania Akter\nMobile: 01700000001\nEmail: tania@example.com\nDate of birth: 4 May 2000\n\nExperience\nTwo years building websites with Python and Django at a software company in Khulna.\n"
     "Kept a PostgreSQL database for an online shop.\n\nEducation\nBSc in Computer Science, 2023",
     "Rakib Hasan\nMobile: 01700000002\nEmail: rakib@example.com\nDate of birth: 1 January 1999\n\nExperience\nOne year of HTML, CSS and JavaScript for landing pages.\n"
     "Learning Python with small projects.\n\nEducation\nDiploma in Computer Technology, 2021",

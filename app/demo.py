@@ -12,6 +12,9 @@ from app.picture import Picture
 from app.engine import Action, Plan, PlannedTask, Report, Review, ReviewStep, Work, WorkStep
 
 
+FILLER = {"experience", "knowledge", "knows", "know", "built", "such", "year", "years", "good", "database"}
+
+
 class DemoLLM:
     demo = True
 
@@ -85,7 +88,7 @@ class DemoLLM:
         if name == "Call center agent" and done == 0:
             return WorkStep(why="Read the question.", tool="read_records", arguments={"table": "tickets", "query": "open"})
         if name == "Recruiter":
-            ids = re.search(r"with read_cv: ([\d, ]+)", prompt)
+            ids = re.search(r"each of these candidates: ([\d, ]+)", prompt)
             ids = [int(i) for i in ids.group(1).split(",")] if ids else []
             if done < len(ids):
                 return WorkStep(why="Read the next CV.", tool="read_cv", arguments={"id": ids[done], "part": 1})
@@ -166,7 +169,7 @@ class DemoLLM:
         for number, text in re.findall(r"Result: Candidate (\d+), part 1[^\n]*\n(.*?)(?=\n\d+\. read_cv|\n\nYou may use|\n\nFinish now|\Z)", prompt, re.S):
             points = []
             for n, need in wanted:
-                asked = set(tokens(need))
+                asked = set(tokens(need)) - FILLER or set(tokens(need))
                 best = max(((sum(max((related(a, w) for w in tokens(line)), default=0) for a in asked), line.strip()) for line in text.split("\n") if line.strip()), default=(0, ""))
                 share = best[0] / max(1, len(asked))
                 met = "yes" if share >= 0.7 else "partly" if share >= 0.3 else "no"

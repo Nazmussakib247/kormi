@@ -336,3 +336,8 @@ summary { cursor: pointer; font-weight: 620; padding: 8px 0; overflow-wrap: anyw
 .call-talk .caller { align-self: flex-end; background: var(--ink); color: #fff; }
 .mic { width: 100%; min-height: 64px; background: var(--lamp); border-color: var(--lamp); color: #33230a; font-size: 1.15rem; }
 .mic.on { background: var(--stop); border-color: var(--stop); color: #fff; }
+.call-talk .said { flex-shrink: 0; }
+.evening { display: flow-root; }
+h1 + .tabs { margin-top: 14px; }
+.row + .month { margin-top: 14px; }
+.document > .hint { white-space: pre-wrap; }
