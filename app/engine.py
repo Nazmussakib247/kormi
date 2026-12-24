@@ -8,7 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
-from app import calls, config, documents, github, hiring, mailer, routines, usage
+from app import calls, config, documents, github, hiring, mailer, memory, routines, usage
 from app.agents import AGENTS, CEO, DEPARTMENTS, WORKERS
 from app.code_checks import broken_python, leaked_secret, python_blocks
 from app.books import InvoiceIn, at_a_glance, new_invoice
@@ -249,13 +249,6 @@ class Engine:
             ))
             db.commit()
 
-    def memories(self, db, run, agent):
-        found = db.scalars(
-            select(Memory).where(Memory.agent == agent.key, Memory.active, Memory.demo == run.demo)
-            .order_by(Memory.from_owner.desc(), Memory.id.desc()).limit(10)
-        ).all()
-        return "\n".join(f"- {'From the owner: ' if m.from_owner else ''}{m.text}" for m in found)
-
     def background(self, db, run):
         company = get_company(db)
         return (
@@ -356,9 +349,11 @@ class Engine:
         if repo:
             parts.append(f"The company's GitHub repository is {repo.name}. Look with list_code and read_code before you say anything about the code."
                          + (" Read a file before you change it, and keep the change small. Say in the pull request what was not tested." if "open_pull_request" in agent.actions else ""))
-        remembered = self.memories(db, run, agent)
+        remembered = memory.pick(db, agent.key, run.demo, f"{task.title} {task.brief} {run.goal}")
         if remembered:
-            parts.append(f"What you remember from earlier work:\n{remembered}")
+            parts.append(f"What you remember from earlier work. Use what fits this task, and do not repeat a mistake that was pointed out:\n{memory.lines(remembered)}")
+            if not db.scalar(select(Note.id).where(Note.task_id == task.id, Note.kind == "recalled")):
+                self.note(db, task, agent.key, "recalled", memory.lines(remembered))
         if task.output and task.feedback:
             parts.append(f"Your last version:\n{json.dumps(task.output, ensure_ascii=False)[:12000]}")
             parts.append(f"It was sent back with this feedback. Fix every point:\n{task.feedback}")
@@ -494,10 +489,13 @@ class Engine:
         used = db.scalars(select(ToolUse).where(ToolUse.task_id == task.id, ToolUse.role == "worker", ToolUse.version == task.version)).all()
         if used:
             parts.append("Tools the author used:\n" + "\n".join(f"- {u.tool}: {u.result[:5000 if u.tool == 'search_documents' else 300]}" for u in used))
-        notes = db.scalars(select(Memory.text).where(Memory.task_id == task.id, Memory.active.is_(False))).all()
+        notes = db.scalars(select(Memory.text).where(Memory.task_id == task.id, Memory.active.is_(False), Memory.from_reviewer.is_(False))).all()
         if notes:
             parts.append("If you approve, the author will also remember this for later goals. It must be true and useful:\n"
                          + "\n".join(f"- {n}" for n in notes))
+        wishes = memory.pick(db, author.key, run.demo, f"{task.title} {task.brief} {run.goal}", only_owner=True)
+        if wishes:
+            parts.append(f"What the owner told this author about earlier work. Send the work back if it makes the same mistake again:\n{memory.lines(wishes)}")
         parts.append(f"The work to review:\n{json.dumps(task.output, ensure_ascii=False)[:40000]}")
         review = self.think(
             db, run, task, reviewer, "reviewer", f"{reviewer.name} is reviewing: {task.title}"[:200],
@@ -511,6 +509,7 @@ class Engine:
             if task.tries < config.MAX_REVISIONS:
                 task.tries += 1
                 task.status = "revising"
+                memory.keep(db, task, run.demo, f"your reviewer wanted this changed: {review.feedback}", from_reviewer=True)
             else:
                 self.ask_owner(db, task, f"{reviewer.name} is still not satisfied after {task.version} versions.")
             return
@@ -534,8 +533,7 @@ class Engine:
     def approve(self, db, task):
         task.status = "approved"
         task.owner_reason = ""
-        for memory in db.scalars(select(Memory).where(Memory.task_id == task.id)):
-            memory.active = True
+        memory.count_from_now(db, task)
         for action in task.output["actions"]:
             if action["type"] == "add_lead":
                 place = db.get(Place, action["place_id"])
@@ -660,18 +658,17 @@ def owner_decision(db, engine, task, decision, feedback=""):
         if not feedback:
             raise ValueError("Write what should change.")
         engine.note(db, task, "owner", "owner", feedback)
-        db.add(Memory(
-            agent=task.agent, task_id=task.id, text=f"On \"{task.title}\" the owner said: {feedback}",
-            from_owner=True, active=True, demo=run.demo,
-        ))
+        memory.keep(db, task, run.demo, f"the owner said: {feedback}", from_owner=True)
         task.feedback = f"From the owner: {feedback}"
         task.tries = 0
         task.status = "revising"
     else:
         engine.note(db, task, "owner", "owner", "Rejected." + (f" {feedback}" if feedback else ""))
         task.status = "rejected"
-        for memory in db.scalars(select(Memory).where(Memory.task_id == task.id, Memory.active.is_(False))):
-            db.delete(memory)
+        for note in db.scalars(select(Memory).where(Memory.task_id == task.id, Memory.active.is_(False))):
+            db.delete(note)
+        if feedback:
+            memory.keep(db, task, run.demo, f"the owner rejected the work: {feedback}", from_owner=True)
     task.owner_reason = ""
     if run.status == "waiting_owner":
         run.status = "running"

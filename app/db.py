@@ -129,7 +129,7 @@ class Note(Base):
     run_id: Mapped[int] = mapped_column(ForeignKey("runs.id"), index=True)
     task_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id"), nullable=True)
     author: Mapped[str] = mapped_column(String(30))
-    # submitted, sent_back, approved, escalated, owner, system
+    # recalled, submitted, sent_back, approved, escalated, owner, system
     kind: Mapped[str] = mapped_column(String(20))
     text: Mapped[str] = mapped_column(Text)
     score: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -162,6 +162,7 @@ class Memory(Base):
     task_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id"), nullable=True)
     text: Mapped[str] = mapped_column(Text)
     from_owner: Mapped[bool] = mapped_column(Boolean, default=False)
+    from_reviewer: Mapped[bool] = mapped_column(Boolean, default=False)
     # An agent's own note only counts after a reviewer has approved the task.
     active: Mapped[bool] = mapped_column(Boolean, default=False)
     demo: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -512,6 +513,7 @@ ADDED = {
               "country": "VARCHAR(2) NOT NULL DEFAULT ''"},
     "places": {"country": "VARCHAR(2) NOT NULL DEFAULT ''", "dismissed": "BOOLEAN NOT NULL DEFAULT FALSE", "from_file": "BOOLEAN NOT NULL DEFAULT FALSE"},
     "emails": {"ticket_id": "INTEGER"},
+    "memories": {"from_reviewer": "BOOLEAN NOT NULL DEFAULT FALSE"},
     "ai_providers": {"price_in": "FLOAT NOT NULL DEFAULT 0", "price_out": "FLOAT NOT NULL DEFAULT 0"},
     "runs": {"routine": "VARCHAR(80) NOT NULL DEFAULT ''"},
 }

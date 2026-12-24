@@ -101,6 +101,7 @@ def test_whole_demo_run(owner):
     accountant = next(t for t in run["tasks"] if t["agent"] == "accountant")
     assert [(u["role"], u["tool"]) for u in accountant["tools"]] == [("worker", "calculator"), ("reviewer", "calculator")]
     memories = owner.get("/api/memories").json()
-    assert [m["agent"] for m in memories] == ["sales_executive"]
-    assert owner.delete(f"/api/memories/{memories[0]['id']}").status_code == 204
+    assert sorted((m["agent"], m["from_reviewer"]) for m in memories) == [("content_writer", True), ("sales_executive", False), ("sales_executive", True)]
+    for m in memories:
+        assert owner.delete(f"/api/memories/{m['id']}").status_code == 204
     assert owner.get("/api/memories").json() == []

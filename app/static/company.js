@@ -56,10 +56,10 @@ async function aboutView() {
       h("button", { className: "main" }, "Save company"))),
     h("section", {},
       h("h2", {}, "What the team remembers"),
-      h("p", { className: "intro" }, "Lessons from approved work, and your notes on work you sent back."),
+      h("p", { className: "intro" }, "Lessons from approved work, what reviewers asked for, and your notes on work you sent back or rejected."),
       memories.length === 0 && h("p", {}, "Nothing yet."),
       memories.map((m) => h("div", { className: "memory" }, h("p", {}, m.text),
-        h("p", { className: "hint" }, m.from_owner ? `Your note to ${agentName(m.agent)}` : `Learned by ${agentName(m.agent)}`),
+        h("p", { className: "hint" }, m.from_owner ? `Your note to ${agentName(m.agent)}` : m.from_reviewer ? `Feedback ${agentName(m.agent)} got from a reviewer` : `Learned by ${agentName(m.agent)}`),
         h("button", {
           className: "plain danger",
           onclick: (e) => act(e.target, async () => { await api("DELETE", `/memories/${m.id}`); e.target.closest(".memory").remove(); }),

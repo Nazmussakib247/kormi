@@ -128,26 +128,31 @@ def visible(db, levels):
     return db.scalars(select(Document).where(Document.level.in_(levels)).order_by(Document.name)).all()
 
 
-def find(db, query, levels, limit=5):
-    """The passages that fit the words best (BM25). Works the same for Bangla and English."""
-    documents = {d.id: d for d in visible(db, levels)}
-    wanted = list(dict.fromkeys(tokens(query)))[:20]
-    if not documents or not wanted:
-        return []
-    rows = db.execute(select(Passage.document_id, Passage.page, Passage.text).where(Passage.document_id.in_(documents)).order_by(Passage.id)).all()
-    # The name of a document says what it is about, so it counts as part of each passage.
-    counted = [Counter(tokens(f"{documents[r.document_id].name} {r.text}")) for r in rows]
+def fit(texts, query, most=20):
+    """How well each text fits the words of the query (BM25). Works the same for Bangla and English."""
+    scores = [0.0] * len(texts)
+    counted = [Counter(tokens(t)) for t in texts]
     lengths = [sum(c.values()) or 1 for c in counted]
-    average = sum(lengths) / len(lengths)
+    average = sum(lengths) / (len(lengths) or 1)
     vocabulary = set().union(*counted)
-    scores = [0.0] * len(rows)
-    for word in wanted:
+    for word in list(dict.fromkeys(tokens(query)))[:most]:
         close = {v: r for v in vocabulary if (r := related(word, v))}
         amounts = [sum(c[v] * r for v, r in close.items() if v in c) if len(close) < len(c) else sum(n * close[v] for v, n in c.items() if v in close) for c in counted]
         have = sum(a > 0 for a in amounts)
-        weight = math.log(1 + (len(rows) - have + 0.5) / (have + 0.5))
+        weight = math.log(1 + (len(texts) - have + 0.5) / (have + 0.5))
         for i, amount in enumerate(amounts):
             scores[i] += weight * amount * 2.2 / (amount + 1.2 * (0.25 + 0.75 * lengths[i] / average))
+    return scores
+
+
+def find(db, query, levels, limit=5):
+    """The passages that fit the words best."""
+    documents = {d.id: d for d in visible(db, levels)}
+    if not documents or not tokens(query):
+        return []
+    rows = db.execute(select(Passage.document_id, Passage.page, Passage.text).where(Passage.document_id.in_(documents)).order_by(Passage.id)).all()
+    # The name of a document says what it is about, so it counts as part of each passage.
+    scores = fit([f"{documents[r.document_id].name} {r.text}" for r in rows], query)
     best = sorted((i for i in range(len(rows)) if scores[i] > 0), key=lambda i: -scores[i])[:limit]
     return [(mark(documents[rows[i].document_id], rows[i].page), rows[i].text) for i in best]
 

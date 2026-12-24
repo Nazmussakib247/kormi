@@ -32,7 +32,13 @@ Emails wait for the owner by default. The Company page has a switch that lets th
 | list_candidates, read_cv | Read CVs without personal details | Recruiter and HR manager |
 | remember | Saves a short lesson | The agent doing the work |
 
-A lesson only counts after the reviewer approves the task. What the owner writes when sending work back is remembered too. The Company page lists every lesson, and the owner can delete any of them.
+Three kinds of lessons are kept:
+
+- what an agent notes itself. It only counts after the reviewer approves the task.
+- what a reviewer asked to change. It is kept once a later version is approved.
+- what the owner writes when sending work back or rejecting it. This counts at once, and the reviewer sees it too.
+
+With every task an agent gets up to 10 of its own lessons: the owner's newest words, then the ones that share the most words with the task, then the newest. The task shows which ones it got. The match is on words and their endings, not on meaning. The Company page lists every lesson, and the owner can delete any of them. The AI model itself does not change.
 
 ## Departments
 

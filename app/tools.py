@@ -1,7 +1,6 @@
 import ast
 import json
 import operator
-import re
 from decimal import ROUND_HALF_UP, Decimal
 
 from pydantic import BaseModel, Field, ValidationError
@@ -72,10 +71,6 @@ def calculate(expression):
         raise ToolError("the result is too large")
     text = f"{round(value, 10):f}"
     return text.rstrip("0").rstrip(".") if "." in text else text
-
-
-def words(text):
-    return {w for w in re.split(r"[\s.,;:!?()\[\]{}\"'।|*#`/\\-]+", text.lower()) if len(w) > 1}
 
 
 class CalculatorIn(BaseModel):
@@ -152,19 +147,16 @@ def calculator(ctx, data):
 
 def search_memory(ctx, data):
     """Look through saved lessons and the approved work of earlier goals."""
-    wanted = words(data.query)
-    found = []
-    for m in ctx.db.scalars(select(Memory).where(Memory.active, Memory.demo == ctx.run.demo).order_by(Memory.id.desc()).limit(500)):
-        found.append((len(wanted & words(m.text)) * 2, f"Lesson from {label(m.agent)}: {m.text}"))
-    earlier = (
+    lessons = ctx.db.scalars(select(Memory).where(Memory.active, Memory.demo == ctx.run.demo).order_by(Memory.id.desc()).limit(500)).all()
+    earlier = ctx.db.scalars(
         select(Task).join(Run, Run.id == Task.run_id)
         .where(Task.status == "approved", Task.run_id != ctx.run.id, Run.demo == ctx.run.demo)
         .order_by(Task.id.desc()).limit(200)
-    )
-    for t in ctx.db.scalars(earlier):
-        score = len(wanted & words(f"{t.title} {t.brief} {t.output['document']}"))
-        found.append((score, f"Earlier work by {label(t.agent)}, {t.title}:\n{t.output['document'][:1200]}"))
-    best = sorted((f for f in found if f[0]), key=lambda f: -f[0])[:4]
+    ).all()
+    found = [(m.text, f"Lesson from {label(m.agent)}: {m.text}") for m in lessons]
+    found += [(f"{t.title} {t.brief} {t.output['document']}", f"Earlier work by {label(t.agent)}, {t.title}:\n{t.output['document'][:1200]}") for t in earlier]
+    scores = documents.fit([text for text, _ in found], data.query)
+    best = sorted(((score, shown) for score, (_, shown) in zip(scores, found) if score), key=lambda f: -f[0])[:4]
     return "\n\n".join(text for _, text in best) or "Nothing about that in memory."
 
 
@@ -179,7 +171,7 @@ def search_documents(ctx, data):
 
 
 def remember(ctx, data):
-    mine = ctx.db.scalars(select(Memory).where(Memory.task_id == ctx.task.id, Memory.from_owner.is_(False))).all()
+    mine = ctx.db.scalars(select(Memory).where(Memory.task_id == ctx.task.id, Memory.from_owner.is_(False), Memory.from_reviewer.is_(False))).all()
     if any(m.text == data.text for m in mine):
         return "Already noted."
     if len(mine) >= MEMORIES_PER_TASK:

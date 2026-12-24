@@ -291,10 +291,18 @@ function drawFeed(run) {
 function talk(events) {
   return [...events].sort((a, b) => (a.created_at < b.created_at ? -1 : 1)).map((e) => {
     if (e.tool) return h("p", { className: "step" }, `${agentName(e.agent)} ${TOOL_NAMES[e.tool] || e.tool}${toolDetail(e)}`);
+    if (e.kind === "recalled") return recalled(e);
     if (e.author === "system") return h("p", { className: "office-note" }, e.text);
     const what = { submitted: "handed in", sent_back: `sent it back, ${e.score}/10`, approved: `approved it, ${e.score}/10`, owner: "answered" }[e.kind];
     return message(e.author, what, e.text, e.kind);
   });
+}
+
+function recalled(e) {
+  const notes = e.text.split("\n- ").map((line) => line.replace(/^- /, ""));
+  return h("details", { className: "step" },
+    h("summary", {}, `${agentName(e.author)} used ${notes.length === 1 ? "a note" : `${notes.length} notes`} from earlier work`),
+    h("ul", {}, notes.map((n) => h("li", {}, n))));
 }
 
 function toolDetail(use) {
@@ -481,7 +489,7 @@ function decideBox(task) {
   const code = task.output?.actions.some((a) => a.type === "open_pull_request") && !state.run.demo;
   const sends = task.output?.actions.some((a) => a.type === "send_email") && state.overview.email_ready && !state.run.demo;
   return h("div", { className: "decide" },
-    h("label", { htmlFor: id }, "Your note to the team"), text,
+    h("label", { htmlFor: id }, "Your note to the team"), text, h("p", { className: "hint" }, "If you send it back or reject it, the agent remembers your note."),
     h("div", { className: "row" },
       h("button", { className: "main", onclick: decide("approve") }, code ? "Approve and open the pull request" : sends ? "Approve and send" : "Approve"),
       h("button", { onclick: decide("revise") }, "Send back with my note"),

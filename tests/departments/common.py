@@ -153,7 +153,7 @@ def check_cycle(key, case):
         marking = next(a for a in llm.asked if a[0] == "reviewer")
         assert f"You are the {reviewer.name} agent" in marking[1]
         assert all(check in marking[1] for check in agent.checks)
-        kinds = [n.kind for n in db.scalars(select(Note).where(Note.task_id == task.id).order_by(Note.id))]
+        kinds = [n.kind for n in db.scalars(select(Note).where(Note.task_id == task.id, Note.kind != "recalled").order_by(Note.id))]
         assert kinds[:4] == ["submitted", "sent_back", "submitted", "approved"]
         db.close()
 
