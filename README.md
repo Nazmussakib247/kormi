@@ -96,14 +96,6 @@ python -m pytest
 
 The tests use prepared answers, so they check the app and not the quality of an AI model. For that, connect an AI service and run `python -m app.team.exam`. It gives each agent one real task and checks the result.
 
-## Limits
-
-- I have tested the app with prepared answers and local stand-ins for Telegram, GitHub and the map servers. Longer use with a real AI model is still to come, so I have no quality numbers yet.
-- Agents make mistakes, and a second agent does not find all of them. Read the work before you use it.
-- The model does not train itself. Memory means saved notes, and they are matched by words, not by meaning.
-- The search knows only what is on OpenStreetMap. A business without a website there may still have one.
-- One owner, one company, one running copy. There are no user roles.
-
 ## Future work
 
 - Run the exam with several models and publish the scores
