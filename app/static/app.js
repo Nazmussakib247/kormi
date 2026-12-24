@@ -340,13 +340,18 @@ function openDialog(title, small, ...body) {
   dialog.dataset.title = title;
   dialog.setAttribute("aria-label", title);
   dialog.replaceChildren(
-    h("div", { className: "top" }, h("h2", {}, title), h("button", { className: "plain", onclick: () => dialog.close() }, "Close")),
+    h("div", { className: "top" }, h("h2", {}, title), h("button", { className: "plain", onclick: closeDialog }, "Close")),
     ...body.filter(Boolean));
   if (!dialog.open) dialog.showModal();
   if (same) dialog.querySelector(".scroll").scrollTop = scroll;
 }
+// Forget the file first. A refresh that lands while the dialog closes would open it again.
+function closeDialog() {
+  state.showing = null;
+  dialog.close();
+}
 dialog.addEventListener("close", () => { state.showing = null; });
-dialog.addEventListener("click", (e) => { if (e.target === dialog) dialog.close(); });
+dialog.addEventListener("click", (e) => { if (e.target === dialog) closeDialog(); });
 
 function showDepartment(d) {
   openDialog(d.name, true, h("div", { className: "scroll padded" },
@@ -411,7 +416,7 @@ function decideBox(task) {
   const decide = (decision) => (e) => act(e.target, async () => {
     await api("POST", `/tasks/${task.id}/decision`, { decision, feedback: text.value });
     delete state.feedback[id];
-    dialog.close();
+    closeDialog();
     await refresh();
   });
   const sends = task.output?.actions.some((a) => a.type === "send_email") && state.overview.email_ready && !state.run.demo;
@@ -464,7 +469,7 @@ function addDialog() {
     onsubmit: (e) => {
       e.preventDefault();
       const data = Object.fromEntries(new FormData(e.target));
-      act(e.submitter, async () => { await api("POST", "/leads", data); dialog.close(); await showLeads(); toast("Lead added"); });
+      act(e.submitter, async () => { await api("POST", "/leads", data); closeDialog(); await showLeads(); toast("Lead added"); });
     },
   }, input("company", "Company"), input("person", "Person"), input("email", "Email", { type: "email" }),
   h("div", { className: "field" }, h("label", { htmlFor: "notes" }, "What you know about them"), h("textarea", { id: "notes", name: "notes" })),
@@ -479,7 +484,7 @@ function importDialog() {
       e.preventDefault();
       act(e.submitter, async () => {
         const result = await api("POST", "/leads/import", { text: csv.value });
-        dialog.close();
+        closeDialog();
         await showLeads();
         toast(`Added ${result.added}. ${result.skipped.length ? `Skipped ${result.skipped.length}: ${result.skipped[0]}` : ""}`);
       });
