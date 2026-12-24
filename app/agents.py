@@ -20,6 +20,8 @@ class Agent:
     private: bool = False
     # May read the connected GitHub repository.
     reads_code: bool = False
+    # May read CVs, without the personal details.
+    reads_cvs: bool = False
 
 
 @dataclass(frozen=True)
@@ -57,8 +59,8 @@ DEPARTMENTS = [
          "Clear about who does what and by when"),
         (
             Agent("hr_manager", "HR manager", "Write HR policies, performance reviews and onboarding plans.", "chro"),
-            Agent("recruiter", "Recruiter", "Write job posts, screening criteria and interview questions.", "hr_manager",
-                  ("Asks only for skills the job needs",)),
+            Agent("recruiter", "Recruiter", "Compare CVs with the requirements of a job, and write job posts, screening criteria and interview questions.", "hr_manager",
+                  ("Asks only for skills the job needs", "Every mark for a CV is backed by the words of that CV"), ("score_candidate",)),
             Agent("payroll_officer", "Payroll officer", "Prepare salary sheets, overtime and leave calculations.", "internal_auditor",
                   ("Recalculate every total",), must_calculate=True),
             Agent("training_officer", "Training officer", "Plan training, course outlines and skill checks.", "hr_manager"),
@@ -267,6 +269,7 @@ RECORDS = {
 # These departments may use documents marked "management". The receptionist talks to visitors, so not her.
 PRIVATE = {"management", "hr", "finance", "audit", "legal"}
 READ_CODE = {"cto", "qa_manager", "qc_inspector", "it_manager", "software_engineer", "system_admin", "security_specialist"}
+READ_CVS = {"recruiter", "hr_manager"}
 RUN_CODE = {"software_engineer", "qa_manager", "qc_inspector", "data_analyst"}
 
 
@@ -277,7 +280,7 @@ def build():
             agents[a.key] = Agent(
                 a.key, a.name, a.job, a.reviewer, a.checks + d.checks, a.actions, d.name,
                 a.sees_leads or d.sees_leads, a.must_calculate or d.must_calculate, a.uses_map,
-                RECORDS.get(a.key, ()), a.key in RUN_CODE, d.key in PRIVATE and a.key != "receptionist", a.key in READ_CODE,
+                RECORDS.get(a.key, ()), a.key in RUN_CODE, d.key in PRIVATE and a.key != "receptionist", a.key in READ_CODE, a.key in READ_CVS,
             )
     return agents
 

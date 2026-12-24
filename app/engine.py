@@ -8,16 +8,16 @@ from typing import Literal
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
-from app import config, documents, github, mailer, routines, usage
+from app import config, documents, github, hiring, mailer, routines, usage
 from app.agents import AGENTS, CEO, DEPARTMENTS, WORKERS
 from app.code_checks import broken_python, leaked_secret, python_blocks
 from app.books import InvoiceIn, at_a_glance, new_invoice
-from app.db import Email, Lead, Memory, Note, Place, Post, Run, Task, Ticket, ToolUse, get_company, now
+from app.db import Candidate, Email, Lead, Memory, Note, Place, Post, Run, Task, Ticket, ToolUse, get_company, now
 from app.llm import LLMError
 from app.picture import Picture
 from app.places import whatsapp_number
 from app.tables import wrong_total
-from app.tools import Context, about, label, levels, tools_for, use
+from app.tools import PART_SIZE, Context, about, label, levels, tools_for, use
 
 log = logging.getLogger("kormi.engine")
 
@@ -46,7 +46,7 @@ class Plan(BaseModel):
 
 
 class Action(BaseModel):
-    type: Literal["score_lead", "add_lead", "send_email", "write_message", "reply_ticket", "make_invoice", "publish_post", "open_pull_request"]
+    type: Literal["score_lead", "add_lead", "send_email", "write_message", "reply_ticket", "make_invoice", "publish_post", "open_pull_request", "score_candidate"]
     lead_id: int | None = Field(default=None, description="The lead, for score_lead, send_email and write_message")
     ticket_id: int | None = Field(default=None, description="reply_ticket only")
     place_id: str = Field(default="", max_length=40, description="add_lead only: place_id from find_businesses")
@@ -56,6 +56,8 @@ class Action(BaseModel):
     body: str = Field(default="", description="Plain text for send_email, write_message (a short WhatsApp text the owner sends), reply_ticket and publish_post")
     picture: Picture | None = Field(default=None, description="publish_post only, a square picture with a few words")
     pull: github.Pull | None = Field(default=None, description="open_pull_request only, a change to the GitHub repository. The owner merges it")
+    candidate_id: int | None = Field(default=None, description="score_candidate only")
+    points: list[hiring.Point] = Field(default=[], description="score_candidate only, one for each requirement. The app works out the score")
     invoice: InvoiceIn | None = Field(default=None, description="make_invoice only. The app works out the total")
 
 
@@ -90,6 +92,33 @@ class WorkStep(Step):
 
 class ReviewStep(Step):
     final: Review | None = Field(default=None, description="The review, only when tool is null")
+
+
+ACTION_FIELDS = {
+    "score_lead": ("lead_id", "score", "reason"), "add_lead": ("place_id", "score", "reason"), "send_email": ("lead_id", "subject", "body"),
+    "write_message": ("lead_id", "body"), "reply_ticket": ("ticket_id", "body"), "make_invoice": ("invoice",), "publish_post": ("body", "picture"),
+    "open_pull_request": ("pull",), "score_candidate": ("candidate_id", "points"),
+}
+
+
+def work_schema(agent):
+    """The shape of an answer with only the actions this agent has. The full one costs many tokens in every call."""
+    schema = WorkStep.model_json_schema()
+    parts = schema["$defs"]
+    if not agent.actions:
+        del parts["Work"]["properties"]["actions"]
+    else:
+        fields = {"type"}.union(*(ACTION_FIELDS[a] for a in agent.actions))
+        action = parts["Action"]["properties"]
+        parts["Action"]["properties"] = {k: v for k, v in action.items() if k in fields}
+        action["type"]["enum"] = list(agent.actions)
+    used, look = set(), [{k: v for k, v in schema.items() if k != "$defs"}]
+    while look:
+        for name in set(re.findall(r'"#/\$defs/(\w+)"', json.dumps(look.pop()))) - used:
+            used.add(name)
+            look.append(parts[name])
+    schema["$defs"] = {k: v for k, v in parts.items() if k in used}
+    return schema
 
 
 class Stopped(Exception):
@@ -145,7 +174,8 @@ class Engine:
         db.commit()
         llm = self.llm.for_run(run) if hasattr(self.llm, "for_run") else self.llm
         try:
-            answer = llm.ask(role, system, prompt, shape, check)
+            extra = {"schema": work_schema(AGENTS[agent])} if shape is WorkStep and getattr(llm, "takes_schema", False) else {}
+            answer = llm.ask(role, system, prompt, shape, check, **extra)
         finally:
             usage.record(db, llm, agent, role, run.id, task_id)
         # The owner may have pressed Stop while the model was thinking.
@@ -355,10 +385,15 @@ class Engine:
         problem = wrong_total(work.document) or broken_python(work.document) or leaked_secret(work.document)
         if problem:
             return problem
-        emailed, added, messaged, replied = set(), set(), set(), set()
+        emailed, added, messaged, replied, marked = set(), set(), set(), set(), set()
         for action in work.actions:
             if action.type not in agent.actions:
                 return f"{agent.name} may not use the action {action.type}"
+            if action.type == "score_candidate":
+                problem = hiring.check(db, action, marked)
+                if problem:
+                    return problem
+                continue
             if action.type in ("reply_ticket", "make_invoice", "publish_post", "open_pull_request"):
                 problem = self.check_office_action(db, action, replied)
                 if problem:
@@ -451,6 +486,9 @@ class Engine:
             tickets = db.scalars(select(Ticket).where(Ticket.id.in_([a["ticket_id"] for a in task.output["actions"] if a.get("ticket_id")]))).all()
             if tickets:
                 parts.append("The tickets that get a reply:\n" + json.dumps([{"id": t.id, "person": t.person, "message": t.message[:3000]} for t in tickets], ensure_ascii=False))
+            cvs = db.scalars(select(Candidate).where(Candidate.id.in_([a["candidate_id"] for a in task.output["actions"] if a.get("candidate_id")]))).all()
+            for c in cvs:
+                parts.append(f"CV of candidate {c.id}, without personal details:\n{c.shown[:PART_SIZE]}" + ("\n(Cut here. Use read_cv for the rest.)" if len(c.shown) > PART_SIZE else ""))
             parts.append(f"Records of the leads in this work:\n{self.lead_records(db, task.output['actions'])}")
         used = db.scalars(select(ToolUse).where(ToolUse.task_id == task.id, ToolUse.role == "worker", ToolUse.version == task.version)).all()
         if used:
@@ -505,6 +543,9 @@ class Engine:
                 continue
             if action["type"] == "make_invoice":
                 new_invoice(db, InvoiceIn.model_validate(action["invoice"]), task_id=task.id)
+                continue
+            if action["type"] == "score_candidate":
+                hiring.apply(db, action)
                 continue
             if action["type"] == "open_pull_request":
                 github.propose(db, task.id, action["pull"], db.get(Run, task.run_id).demo)

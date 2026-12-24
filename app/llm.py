@@ -102,9 +102,11 @@ class LLM:
         finally:
             call["seconds"] = time.monotonic() - started
 
-    def ask(self, role, system, prompt, shape, check=None):
+    takes_schema = True
+
+    def ask(self, role, system, prompt, shape, check=None, schema=None):
         self.local.calls = []
-        schema = json.dumps(shape.model_json_schema(), ensure_ascii=False)
+        schema = json.dumps(schema or shape.model_json_schema(), ensure_ascii=False)
         system = f"{system}\n\nReply with one JSON object only, matching this schema:\n{schema}"
 
         last, temporary = "no AI provider is set up", True

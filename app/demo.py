@@ -6,6 +6,7 @@ import time
 
 from app.answers import Answer, SearchWords
 from app.documents import MARK, related, tokens
+from app.hiring import Point
 from app.picture import Picture
 from app.engine import Action, Plan, PlannedTask, Report, Review, ReviewStep, Work, WorkStep
 
@@ -60,6 +61,11 @@ class DemoLLM:
             return WorkStep(why="See who is in the list.", tool="list_leads", arguments={"query": "", "page": 1})
         if name == "Call center agent" and done == 0:
             return WorkStep(why="Read the question.", tool="read_records", arguments={"table": "tickets", "query": "open"})
+        if name == "Recruiter":
+            ids = re.search(r"with read_cv: ([\d, ]+)", prompt)
+            ids = [int(i) for i in ids.group(1).split(",")] if ids else []
+            if done < len(ids):
+                return WorkStep(why="Read the next CV.", tool="read_cv", arguments={"id": ids[done], "part": 1})
         if name == "Accountant" and done == 0:
             return WorkStep(why="Add up the cost.", tool="calculator", arguments={"expression": "3*100 + 6*100 + 2*100"})
         if name == "Sales executive" and done == 1 and "sent back with this feedback" in prompt:
@@ -105,6 +111,8 @@ class DemoLLM:
             t = tickets[-1] if tickets else None
             return Work(summary="One reply to the oldest ticket.", document="One reply to the oldest open ticket.", actions=[] if t is None else [
                 Action(type="reply_ticket", ticket_id=t["id"], body=f"Hello {t['person']},\n\nI am sorry about this. A technician looks at it today. Which button did you press just before the error?")])
+        if name == "Recruiter":
+            return self.compare(prompt)
         if name == "Lead generation":
             leads = self.leads(prompt)
             scored = [(l, min(95, 35 + min(len(l["notes"]), 80) // 2 + (20 if l["has_email"] else 0))) for l in leads]
@@ -127,6 +135,23 @@ class DemoLLM:
         return Work(summary="Budget table for a five page website.",
                     document="| Item | Days | Cost |\n|---|---|---|\n| Design | 3 | 300 |\n| Build | 6 | 600 |\n| Testing | 2 | 200 |\n| **Total** | **11** | **1100** |",
                     assumptions=["One day of work costs 100. Replace this with your own rate."])
+
+    def compare(self, prompt):
+        """Looks for the words of each requirement in the CV. A real model understands them."""
+        wanted = re.findall(r"^(\d+)\. (.+) \((?:must|nice to have)\)$", prompt, re.M)
+        actions, lines = [], []
+        for number, text in re.findall(r"Result: Candidate (\d+), part 1[^\n]*\n(.*?)(?=\n\d+\. read_cv|\n\nYou may use|\n\nFinish now|\Z)", prompt, re.S):
+            points = []
+            for n, need in wanted:
+                asked = set(tokens(need))
+                best = max(((sum(max((related(a, w) for w in tokens(line)), default=0) for a in asked), line.strip()) for line in text.split("\n") if line.strip()), default=(0, ""))
+                share = best[0] / max(1, len(asked))
+                met = "yes" if share >= 0.7 else "partly" if share >= 0.3 else "no"
+                points.append(Point(number=int(n), met=met, quote="" if met == "no" else best[1][:300]))
+            actions.append(Action(type="score_candidate", candidate_id=int(number), points=points))
+            lines.append(f"**Candidate {number}** shows {sum(p.met == 'yes' for p in points)} of {len(points)} requirements clearly. "
+                         "Ask about: " + (", ".join(need for (_, need), p in zip(wanted, points) if p.met != "yes") or "nothing, everything is there") + ".")
+        return Work(summary=f"Compared {len(actions)} CVs with the requirements.", document="\n\n".join(lines) or "There was no CV to read.", actions=actions)
 
     def review(self, system, prompt):
         if "We help businesses grow with modern software" in prompt:

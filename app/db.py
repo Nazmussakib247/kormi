@@ -293,6 +293,36 @@ class PullRequest(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
+class Job(Base):
+    """An open position with what it needs."""
+
+    __tablename__ = "jobs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(120))
+    must: Mapped[list] = mapped_column(JSON)
+    nice: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(10), default="open")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class Candidate(Base):
+    __tablename__ = "candidates"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id"), index=True)
+    name: Mapped[str] = mapped_column(String(80), default="")
+    email: Mapped[str] = mapped_column(String(200), default="")
+    phone: Mapped[str] = mapped_column(String(60), default="")
+    text: Mapped[str] = mapped_column(Text)
+    # What the agents see: the CV without personal details.
+    shown: Mapped[str] = mapped_column(Text)
+    warning: Mapped[str] = mapped_column(String(200), default="")
+    score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    points: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # new, interview, hired, rejected. Only the owner changes this.
+    status: Mapped[str] = mapped_column(String(12), default="new")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
 class Document(Base):
     """A file with company knowledge. level says who may use it: public, team or management."""
 

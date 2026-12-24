@@ -8,10 +8,10 @@ from unittest.mock import patch
 
 from sqlalchemy import select
 
-from app import documents, github, settings
+from app import documents, github, hiring, settings
 from app.agents import AGENTS, DEPARTMENTS
 from app.books import InvoiceIn, Line, new_invoice
-from app.db import Company, Lead, MapFile, Memory, MoneyEntry, Note, Place, Project, Run, Staff, Task, Thing, Ticket, ToolUse, make_session_factory
+from app.db import Company, Job, Lead, MapFile, Memory, MoneyEntry, Note, Place, Project, Run, Staff, Task, Thing, Ticket, ToolUse, make_session_factory
 from app.engine import Engine, Review
 from app.exam import examine
 from app.exam_tasks import COMPANY, LEADS
@@ -32,6 +32,8 @@ TOOL_USES = {
     "run_code": (dict(code="print(sum(range(5)))"), "10"),
     "list_code": (dict(folder="app"), "app/prices.py"),
     "read_code": (dict(path="app/prices.py"), "return 25000 if pages"),
+    "list_candidates": ({}, "1. Knows Python (must)"),
+    "read_cv": (dict(id=1), "Built two shops with Python"),
     "remember": (dict(text="Short offers get faster answers."), "Noted"),
 }
 
@@ -85,6 +87,9 @@ def office():
             documents.add_text(db, "Leave policy", "Everyone gets 14 days of paid leave a year.")
             db.add(MapFile(id=1, name="sample", places=1))
             db.add(Place(id="node/1", kind="dentist", name="Rupsha Dental", phone="01900000000", lat=22.82, lon=89.55))
+            db.add(Job(id=1, title="Developer", must=["Knows Python"], nice=[]))
+            db.flush()
+            hiring.add(db, db.get(Job, 1), "Rina Das\nPhone: 01700000009\nBuilt two shops with Python in 2024")
             for key, value in zip(github.KEYS, ("token", "nexora/shop", "main")):
                 settings.put(db, key, value)
             db.commit()

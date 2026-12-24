@@ -11,9 +11,9 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from app import config, routines
-from app import documents
+from app import documents, hiring
 from app.books import InvoiceIn, Line, new_invoice, receive
-from app.db import Company, Lead, MoneyEntry, Project, Run, Staff, Thing, Ticket, make_session_factory
+from app.db import Company, Job, Lead, MoneyEntry, Project, Run, Staff, Thing, Ticket, make_session_factory
 from app.demo import DemoLLM
 from app.engine import Engine, Worker
 
@@ -21,7 +21,7 @@ log = logging.getLogger("kormi.guests")
 
 # What a visitor may use. Anything that is not on this list is closed, also what gets added later.
 ALLOWED = re.compile(r"^/(api/(overview|company|leads(/\d+)?|memories(/\d+)?|runs(/\d+(/stop|/resume)?)?|tasks/\d+/decision|books/summary"
-                     r"|records/\w+(/\d+)?|invoices(/\d+(/payment)?)?|tickets(/\d+)?|picture|posts(/\d+(/publish)?)?|results|documents(/\d+)?|ask)|invoice/\d+)$")
+                     r"|records/\w+(/\d+)?|invoices(/\d+(/payment)?)?|tickets(/\d+)?|picture|posts(/\d+(/publish)?)?|results|documents(/\d+)?|ask|jobs(/\d+(/screen)?)?|candidates/\d+)|invoice/\d+)$")
 
 
 SAMPLES = [
@@ -30,6 +30,15 @@ SAMPLES = [
     ("Support terms", "public", "Support terms of the sample company.\nSupport is open from Sunday to Thursday, 10:00 to 18:00.\n"
      "We answer a ticket within one working day. When a website is down we start within 2 hours.\n"
      "Support covers fixes and updates. New pages and new functions are priced separately."),
+]
+
+
+CVS = [
+    "Tania Akter\nMobile: 01700000001\nEmail: tania@example.com\nReligion: Not shown\n\nExperience\nTwo years building websites with Python and Django at a software company in Khulna.\n"
+    "Kept a PostgreSQL database for an online shop.\n\nEducation\nBSc in Computer Science, 2023",
+    "Rakib Hasan\nMobile: 01700000002\nEmail: rakib@example.com\nDate of birth: 1 January 1999\n\nExperience\nOne year of HTML, CSS and JavaScript for landing pages.\n"
+    "Learning Python with small projects.\n\nEducation\nDiploma in Computer Technology, 2021",
+    "Mim Sultana\nMobile: 01700000003\nEmail: mim@example.com\n\nExperience\nThree years as an accounts assistant. Good with Excel.\n\nEducation\nBBA in Accounting, 2020",
 ]
 
 
@@ -114,6 +123,11 @@ def fill(office):
         db.add(run)
         db.commit()
     with office.sessions() as db:
+        job = Job(title="Junior Python developer", must=["Experience with Python", "Has built websites"], nice=["Knows a database such as PostgreSQL"])
+        db.add(job)
+        db.flush()
+        for text in CVS:
+            hiring.add(db, job, text)
         for name, level, text in SAMPLES:
             documents.add_text(db, name, text, level)
         db.commit()

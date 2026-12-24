@@ -7,13 +7,18 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 
-from app import answers, documents
-from app.db import Document, Passage
+from app import answers, documents, hiring
+from app.db import Candidate, Document, Job, Passage
 from app.llm import LLMError
 
 
 class DocumentChange(BaseModel):
     level: Literal["public", "team", "management"]
+
+
+class CandidateChange(BaseModel):
+    status: Literal["new", "interview", "hired", "rejected"] | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=80)
 
 
 class QuestionIn(BaseModel):
@@ -87,5 +92,101 @@ def build(database, office):
             return answers.answer(db, place.llm, data.question.strip(), documents.LEVELS["management"])
         except LLMError as e:
             raise HTTPException(502, f"The AI service did not give a usable answer: {e}")
+
+    @api.get("/jobs")
+    def list_jobs(db=Depends(database)):
+        return [hiring.row(db, j) for j in db.scalars(select(Job).order_by(Job.status.desc(), Job.id.desc()))]
+
+    def tidy(data):
+        values = data.model_dump()
+        for key in ("must", "nice"):
+            values[key] = [v.strip()[:200] for v in values[key] if v.strip()]
+        if not values["must"]:
+            raise HTTPException(422, "Write at least one thing the job needs.")
+        return values
+
+    @api.post("/jobs", status_code=201)
+    def add_job(data: hiring.JobIn, db=Depends(database)):
+        job = Job(**tidy(data))
+        db.add(job)
+        db.commit()
+        return hiring.row(db, job)
+
+    @api.put("/jobs/{job_id}")
+    def change_job(job_id: int, data: hiring.JobIn, db=Depends(database)):
+        job, values = find(db, Job, job_id), tidy(data)
+        if (job.must, job.nice) != (values["must"], values["nice"]):
+            # Old marks belong to the old requirements.
+            for c in db.scalars(select(Candidate).where(Candidate.job_id == job.id)):
+                c.score, c.points = None, None
+        for key, value in values.items():
+            setattr(job, key, value)
+        db.commit()
+        return hiring.row(db, job)
+
+    @api.delete("/jobs/{job_id}", status_code=204)
+    def delete_job(job_id: int, db=Depends(database)):
+        job = find(db, Job, job_id)
+        db.execute(delete(Candidate).where(Candidate.job_id == job.id))
+        db.delete(job)
+        db.commit()
+
+    @api.get("/jobs/{job_id}")
+    def show_job(job_id: int, db=Depends(database)):
+        job = find(db, Job, job_id)
+        people = db.scalars(select(Candidate).where(Candidate.job_id == job.id).order_by(Candidate.score.desc().nulls_last(), Candidate.id)).all()
+        return {**hiring.row(db, job), "people": [
+            {"id": c.id, "name": c.name, "email": c.email, "phone": c.phone, "score": c.score, "points": c.points, "status": c.status, "warning": c.warning} for c in people
+        ]}
+
+    @api.post("/jobs/{job_id}/upload", status_code=201)
+    async def upload_cv(job_id: int, request: Request, name: str = Query(min_length=3, max_length=200), db=Depends(database)):
+        data = await body(request)
+
+        def save():
+            job = find(db, Job, job_id)
+            try:
+                text = "\n".join(documents.read_file(name, data))
+            except documents.FileProblem as e:
+                raise HTTPException(422, str(e))
+            if len(text) > 60_000:
+                raise HTTPException(422, "This is too long for a CV.")
+            if any(c.text == text for c in db.scalars(select(Candidate).where(Candidate.job_id == job.id))):
+                raise HTTPException(409, "This CV is already in the list.")
+            c = hiring.add(db, job, text, name)
+            db.commit()
+            return {"id": c.id, "name": c.name, "warning": c.warning}
+
+        return await run_in_threadpool(save)
+
+    @api.post("/jobs/{job_id}/screen", status_code=201)
+    def screen(job_id: int, db=Depends(database), place=Depends(office)):
+        try:
+            run = hiring.screen(db, find(db, Job, job_id), place.llm.demo)
+        except ValueError as e:
+            raise HTTPException(409, str(e))
+        db.commit()
+        place.worker.wake.set()
+        return {"run_id": run.id}
+
+    @api.get("/candidates/{candidate_id}")
+    def show_candidate(candidate_id: int, db=Depends(database)):
+        c = find(db, Candidate, candidate_id)
+        return {"id": c.id, "name": c.name, "text": c.text, "shown": c.shown}
+
+    @api.patch("/candidates/{candidate_id}")
+    def change_candidate(candidate_id: int, data: CandidateChange, db=Depends(database)):
+        c = find(db, Candidate, candidate_id)
+        if data.status:
+            c.status = data.status
+        if data.name:
+            c.name, c.shown = data.name.strip(), hiring.hide(c.text, data.name)
+        db.commit()
+        return {"id": c.id, "name": c.name, "status": c.status}
+
+    @api.delete("/candidates/{candidate_id}", status_code=204)
+    def delete_candidate(candidate_id: int, db=Depends(database)):
+        db.delete(find(db, Candidate, candidate_id))
+        db.commit()
 
     return api

@@ -7,9 +7,9 @@ from decimal import ROUND_HALF_UP, Decimal
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import or_, select
 
-from app import books, documents, github, places, sandbox
+from app import books, documents, github, hiring, places, sandbox
 from app.agents import AGENTS
-from app.db import Lead, Memory, Run, Task, now
+from app.db import Candidate, Lead, Memory, Run, Task, now
 
 RESULT_LIMIT = 10000
 PART_SIZE = 8000
@@ -124,6 +124,15 @@ class ListCodeIn(BaseModel):
 
 class ReadCodeIn(BaseModel):
     path: str = Field(min_length=1, max_length=200)
+    part: int = Field(default=1, ge=1, le=50)
+
+
+class NothingIn(BaseModel):
+    pass
+
+
+class ReadCvIn(BaseModel):
+    id: int
     part: int = Field(default=1, ge=1, le=50)
 
 
@@ -286,6 +295,20 @@ def read_code(ctx, data):
     return f"{data.path}, part {data.part} of {parts}:\n{text[(data.part - 1) * PART_SIZE:data.part * PART_SIZE]}"
 
 
+def list_candidates(ctx, data):
+    return hiring.table(ctx.db)
+
+
+def read_cv(ctx, data):
+    candidate = ctx.db.get(Candidate, data.id)
+    if candidate is None:
+        raise ToolError(f"there is no candidate with id {data.id}")
+    parts = max(1, -(-len(candidate.shown) // PART_SIZE))
+    if data.part > parts:
+        raise ToolError(f"this CV has only {parts} parts")
+    return f"Candidate {candidate.id}, part {data.part} of {parts}. Personal details are hidden.\n{candidate.shown[(data.part - 1) * PART_SIZE:data.part * PART_SIZE]}"
+
+
 def label(key):
     return "the owner" if key == "owner" else AGENTS[key].name if key in AGENTS else key
 
@@ -316,6 +339,8 @@ TOOLS = {t.name: t for t in [
          'so test functions with assert and print'),
     Tool(list_code, ListCodeIn, 'Lists the files of the company\'s GitHub repository. Arguments: {"folder": ""}. Leave folder empty for everything'),
     Tool(read_code, ReadCodeIn, 'Reads one file of the GitHub repository. Arguments: {"path": "app/main.py", "part": 1}'),
+    Tool(list_candidates, NothingIn, 'Lists the open jobs with their numbered requirements and candidates. Arguments: {}'),
+    Tool(read_cv, ReadCvIn, 'Reads the CV of one candidate. Arguments: {"id": 3, "part": 1}'),
     Tool(remember, RememberIn, 'Saves a short lesson that will help with later goals. Arguments: {"text": "..."}'),
 ]}
 
@@ -332,6 +357,8 @@ def tools_for(agent, reviewing):
         names.append("run_code")
     if agent.reads_code:
         names += ["list_code", "read_code"]
+    if agent.reads_cvs:
+        names += ["list_candidates", "read_cv"]
     if agent.uses_map:
         names.append("find_businesses")
     if not reviewing:
