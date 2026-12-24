@@ -23,7 +23,7 @@ class DemoLLM:
 
     def ask(self, role, system, prompt, shape, check=None):
         time.sleep(self.delay)
-        agent = re.search(r"You are the (.+?) agent", system)
+        agent = re.search(r"You are the (.+?) agent\.", system)
         name = agent.group(1) if agent else "CEO"
         if shape is SearchWords:
             return SearchWords(queries=[re.search(r"The question: (.*)", prompt).group(1)[:200]])

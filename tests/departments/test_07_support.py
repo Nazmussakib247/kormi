@@ -65,3 +65,18 @@ def test_long_messages_are_not_cut_in_the_middle_for_support():
         assert '"notes_cut": true' in llm.asked[2][2]
         assert "The real problem: payments fail." in llm.asked[3][2]
         db.close()
+
+
+def test_the_demo_answers_an_open_ticket(tmp_path):
+    from app.db import Company, Run, Task, Ticket, make_session_factory
+    from app.team.engine import Engine
+    sessions = make_session_factory(f"sqlite:///{tmp_path}/demo.db")
+    with sessions() as db:
+        db.add_all([Company(id=1, name="Test IT", services="Websites"), Run(goal="Answer the ticket of Salma", demo=True), Ticket(person="Salma", message="The order page shows an error.")])
+        db.commit()
+    engine = Engine(sessions, DemoLLM(delay=0))
+    while engine.step(1):
+        pass
+    db = sessions()
+    task = next(t for t in db.query(Task) if t.agent == "call_center_agent")
+    assert task.status == "waiting_owner" and task.output["actions"][0]["body"].startswith("Hello Salma")
