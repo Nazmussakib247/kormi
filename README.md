@@ -1,39 +1,53 @@
 # Kormi
 
-An IT company run by AI agents that check each other's work.
+An IT company with 14 departments of AI agents that check each other's work.
 
 You give the company a goal. The CEO agent splits it into tasks. Each task goes to one agent, and a different agent reviews the result. Work that is not good enough goes back with feedback until the reviewer approves it.
 
 ## How a task moves
 
-1. An agent writes the work.
-2. Code checks the hard rules, for example that an emailed lead exists and allows contact.
-3. Another agent scores the work from 1 to 10. A score of 7 or more passes.
-4. Below 7, the work goes back with feedback. This can happen twice.
-5. If the reviewer is still not satisfied, the owner decides.
+1. The CEO picks an agent for the task.
+2. The agent chooses its own steps. It can use a tool, look at the result and decide what to do next, up to 7 times.
+3. Code checks the hard rules, for example that an emailed lead exists and allows contact.
+4. A different agent reviews the work with its own tools and gives a score from 1 to 10. A score of 7 or more passes.
+5. Below 7, the work goes back with feedback. This can happen twice. After that, the owner decides.
 
 Emails wait for the owner by default. The Company page has a switch that lets the agents send without asking.
 
-## The team
+## Tools
 
-| Agent | Checked by |
-|---|---|
-| Marketing | Sales |
-| Lead generation | Sales |
-| Sales | Legal and compliance |
-| Project manager | Developer |
-| UI/UX designer | Developer |
-| Developer | QA |
-| QA | Project manager |
-| DevOps | Developer |
-| HR | Legal and compliance |
-| Finance | Auditor |
-| Auditor | Legal and compliance |
-| Customer support | QA |
-| Procurement | Finance |
-| Legal and compliance | Project manager |
+| Tool | What it does | Who has it |
+|---|---|---|
+| calculator | Works out sums exactly, without running code | Everyone. Finance, audit, payroll, the CFO and the data analyst must use it for figures |
+| search_memory | Finds lessons and approved work from earlier goals | Everyone |
+| read_task | Reads an approved result from the same goal | Everyone |
+| list_leads | Searches the lead list | Sales, marketing, customer service and the CMO |
+| remember | Saves a short lesson | The agent doing the work |
 
-The CEO plans the work and writes the final report for the owner. To change the team, edit `app/agents.py`.
+A lesson only counts after the reviewer approves the task. What the owner writes when sending work back is remembered too. The Company page lists every lesson, and the owner can delete any of them.
+
+## Departments
+
+The last column lists jobs that need a person. No agent pretends to do them. An agent can only write the work order.
+
+| Department | Agents | People |
+|---|---|---|
+| Top management | CEO, COO, CFO, CTO, CMO, CHRO | Board of Directors |
+| HR and admin | HR manager, Recruiter, Payroll officer, Training officer, Admin officer, Receptionist | |
+| Finance and accounts | Finance manager, Accountant, Tax and VAT officer, Cashier | |
+| Internal audit | Audit manager, Internal auditor | |
+| Sales | Sales manager, Territory manager, Lead generation, Sales executive, Key account manager | |
+| Marketing | Marketing manager, Brand manager, Digital marketer, Content writer, Graphic designer | |
+| Customer service | Support manager, Call center agent, Technical support | |
+| Operations and production | Operations manager, Project manager, Production manager, Supervisor | Machine operator, Worker |
+| Quality control | QA manager, QC inspector | |
+| Procurement and supply chain | Procurement manager, Purchase officer, Warehouse manager, Logistics officer | Driver |
+| IT and software | IT manager, Software engineer, System and network admin, Cybersecurity specialist, Data analyst, IT support | |
+| Product and research | Product manager, Researcher, Product designer | |
+| Legal and compliance | Legal advisor, Company secretary, Compliance officer | |
+| Maintenance and security | Maintenance engineer | Electrician, Security guard, Cleaner |
+
+A manager normally reviews the staff. Money goes to audit and outgoing sales emails go to compliance. The Team page shows who checks whom. To change the team, edit `app/agents.py`.
 
 ## Run it
 
@@ -56,7 +70,7 @@ Run the tests with `python -m pytest`.
 ## What it does not do
 
 - It does not search the internet for leads. Leads come from the public form at `/contact`, from a CSV file, or from what you type in.
-- It does not post to social media, make payments or deploy code. The agents write these things and a person uses them.
+- It does not post to social media, make phone calls or payments, or run and deploy code. The agents write these things and a person uses them.
 - Agents can be wrong. Two models reviewing each other catch many mistakes, but not all of them.
 
 ## Built with

@@ -130,6 +130,10 @@ main { max-width: 1120px; margin: 0 auto; padding: 28px 20px 80px; }
 .sign { margin-top: 6px; font-weight: 650; color: var(--ink); }
 .sign span { font-weight: 400; color: var(--soft); }
 .sent_back .sign { color: var(--tape); }
+.tool summary { cursor: pointer; color: var(--soft); }
+.tool strong { color: var(--ink); font-weight: 650; }
+.tool p { margin-top: 6px; }
+.tool pre { margin: 6px 0 0; font: inherit; font-size: 0.93rem; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow-y: auto; }
 .stamp {
   display: inline-block;
   margin-top: 14px;
@@ -171,6 +175,15 @@ th { color: var(--ink); font-weight: 650; }
 .list button { display: flex; justify-content: space-between; gap: 16px; width: 100%; border: 0; border-bottom: 1px solid var(--rule); border-radius: 0; text-align: left; font-weight: 500; color: var(--text); padding: 12px 18px; }
 .list span { color: var(--soft); flex-shrink: 0; }
 .paper { background: var(--paper); }
+.departments { columns: 2; column-gap: 32px; }
+.department { break-inside: avoid; background: var(--paper); border-top: 4px solid var(--ink); padding: 16px 20px 6px; margin-bottom: 24px; }
+.department ul { list-style: none; padding: 0; margin: 10px 0 0; }
+.department li { padding: 10px 0; border-top: 1px solid var(--rule); }
+.department .hint { margin-top: 0; }
+.person { color: var(--soft); }
+.memory { display: flex; gap: 12px; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--rule); }
+.memory button { flex-shrink: 0; }
+
 .switch { display: flex; gap: 12px; align-items: flex-start; }
 .switch input { width: 22px; height: 22px; flex-shrink: 0; margin: 2px 0 0; }
 .switch label { margin: 0; }
@@ -182,14 +195,15 @@ th { color: var(--ink); font-weight: 650; }
 
 @media (max-width: 860px) {
   .inside { grid-template-columns: minmax(0, 1fr); }
+  .departments { columns: 1; }
   .sheet { border-left: 0; border-top: 2px solid var(--tape); }
 }
 @media (max-width: 600px) {
   h1 { font-size: 1.65rem; }
   .goal { font-size: 1.4rem; }
   .bar { padding: 0 12px; gap: 0; flex-wrap: nowrap; }
-  .bar button { padding: 14px 7px 10px; font-size: 0.95rem; white-space: nowrap; }
-  .brand { margin-right: 8px; font-size: 1.3rem; }
+  .bar button { padding: 14px 6px 10px; font-size: 0.92rem; white-space: nowrap; }
+  .brand { margin-right: 5px; font-size: 1.25rem; }
   main { padding: 22px 12px 70px; }
   .file > summary { padding: 12px 14px; grid-template-columns: 1fr; }
   .state { grid-column: 1; grid-row: auto; text-align: left; }

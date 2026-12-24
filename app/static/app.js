@@ -110,7 +110,8 @@ async function show(name) {
     await loadRun();
   }
   if (name === "leads") await showLeads();
-  if (name === "company") showCompany();
+  if (name === "team") showTeam();
+  if (name === "company") await showCompany();
 }
 
 async function loadRun() {
@@ -134,7 +135,6 @@ function drawWork() {
     run && runView(run),
     !busy && goalForm(),
     pastRuns(),
-    !state.overview.runs.length && team(),
   ].filter(Boolean));
   if (focus) document.getElementById(focus)?.focus();
 }
@@ -147,7 +147,7 @@ function goalForm() {
   });
   return h("section", { className: "block form" },
     h("h1", {}, "What should the company get done?"),
-    h("p", { className: "lead-text" }, "The CEO splits your goal into tasks. Each agent does its part, a different agent checks it, and work that is not good enough goes back with feedback."),
+    h("p", { className: "lead-text" }, "The CEO splits your goal into tasks for the right departments. Each agent does its part, a different agent checks it, and work that is not good enough goes back with feedback."),
     h("form", {
       onsubmit: (e) => {
         e.preventDefault();
@@ -238,13 +238,33 @@ function sheetView(task) {
   const last = [...task.notes].reverse().find((n) => n.kind === "approved" || n.author === "owner");
   return h("aside", { className: "sheet" },
     h("h3", {}, "Note sheet"),
-    task.notes.length === 0 && h("p", { className: "hint" }, "Comments and approvals appear here."),
-    task.notes.map((n) => h("div", { className: `entry ${n.kind}` },
+    task.notes.length + task.tools.length === 0 && h("p", { className: "hint" }, "Comments, tools used and approvals appear here."),
+    [...task.tools, ...task.notes].sort((a, b) => (a.created_at < b.created_at ? -1 : 1)).map((n) => n.tool ? toolView(n) : h("div", { className: `entry ${n.kind}` },
       h("p", {}, n.text),
       h("p", { className: "sign" }, agentName(n.author), " ",
         h("span", {}, { sent_back: "sent it back", approved: "approved it", submitted: "handed it in" }[n.kind] || "",
           n.score ? `, ${n.score}/10` : "", ` at ${time(n.created_at)}`)))),
     task.status === "approved" && last && h("div", { className: "stamp" }, `Approved by ${last.author === "owner" ? "owner" : agentName(last.author)}`));
+}
+
+const TOOL_NAMES = {
+  calculator: "used the calculator", search_memory: "searched the memory", read_task: "read another file",
+  list_leads: "looked at the leads", remember: "noted a lesson",
+};
+
+function toolView(use) {
+  const id = `tool${use.id}`;
+  let text = use.result;
+  if (use.tool === "remember" && use.ok) text = use.arguments.text;
+  if (use.tool === "list_leads" && text.startsWith("{")) {
+    text = JSON.parse(text).leads.map((l) => `${l.company || l.person}${l.score === null ? "" : `, ${l.score}/100`}`).join("\n");
+  }
+  const el = h("details", { className: "entry tool", open: state.open.has(id) },
+    h("summary", {}, h("strong", {}, agentName(use.agent)), ` ${TOOL_NAMES[use.tool] || use.tool}${use.ok ? "" : ", with a mistake"}`),
+    use.why && h("p", {}, use.why),
+    h("pre", {}, text));
+  el.addEventListener("toggle", () => { state.open[el.open ? "add" : "delete"](id); });
+  return el;
 }
 
 function ownerBox(task) {
@@ -277,12 +297,21 @@ function pastRuns() {
     }, r.goal, h("span", {}, RUN_STATE[r.status])))));
 }
 
-function team() {
-  return h("section", { className: "block" }, h("h2", {}, "The team"),
-    h("div", { className: "paper scroll" }, h("table", {},
-      h("thead", {}, h("tr", {}, h("th", {}, "Agent"), h("th", {}, "Does"), h("th", {}, "Checked by"))),
-      h("tbody", {}, state.overview.agents.map((a) => h("tr", {},
-        h("td", {}, h("strong", {}, a.name)), h("td", {}, a.job), h("td", {}, a.key === "ceo" ? "You" : agentName(a.reviewer))))))));
+function showTeam() {
+  const { departments, agents } = state.overview;
+  const people = departments.flatMap((d) => d.people).length;
+  page.replaceChildren(h("section", { className: "block" },
+    h("h1", {}, "Team"),
+    h("p", { className: "lead-text" }, `${agents.length} agents in ${departments.length} departments. ${people} jobs stay with people, because software cannot do them. For those, an agent can only write the plan or the work order.`)),
+  h("div", { className: "departments" }, departments.map((d) => h("section", { className: "department" },
+    h("h2", {}, d.name),
+    h("ul", {},
+      d.agents.map((key) => {
+        const a = agents.find((x) => x.key === key);
+        return h("li", {}, h("strong", {}, a.name), h("p", {}, a.job),
+          h("p", { className: "hint" }, a.reviewer === "owner" ? "Reports to you" : `Checked by ${agentName(a.reviewer)}`));
+      }),
+      d.people.map((name) => h("li", { className: "person" }, h("strong", {}, name), h("p", { className: "hint" }, "Needs a person"))))))));
 }
 
 function input(name, label, props = {}) {
@@ -346,7 +375,9 @@ function leadRow(lead) {
     }, "Delete")));
 }
 
-function showCompany() {
+async function showCompany() {
+  const memories = await api("GET", "/memories");
+  if (state.page !== "company") return;
   const company = state.overview.company;
   const area = (name, label, hint) => h("div", { className: "field" },
     h("label", { htmlFor: name }, label), h("textarea", { id: name, name, value: company[name] }), h("p", { className: "hint" }, hint));
@@ -375,7 +406,16 @@ function showCompany() {
         h("p", { className: "hint" }, state.overview.email_ready
           ? "When this is off, an email the agents approved waits for your approval."
           : "Email is not set up yet, so approved emails are saved for you to copy. Add the SMTP settings in .env to send them."))),
-    h("button", { className: "main" }, "Save company"))), team());
+    h("button", { className: "main" }, "Save company"))),
+  h("section", { className: "block form" },
+    h("h2", {}, "What the team remembers"),
+    memories.length === 0 && h("p", { className: "lead-text" }, "Nothing yet. Lessons from approved work and your notes on sent back work appear here."),
+    h("div", { className: "paper" }, memories.map((m) => h("div", { className: "memory" },
+      h("div", {}, h("p", {}, m.text), h("p", { className: "hint" }, m.from_owner ? `Your note to ${agentName(m.agent)}` : `Learned by ${agentName(m.agent)}`)),
+      h("button", { className: "plain danger", onclick: (e) => act(e.target, async () => {
+        await api("DELETE", `/memories/${m.id}`);
+        e.target.closest(".memory").remove();
+      }) }, "Forget"))))));
 }
 
 async function refresh() {

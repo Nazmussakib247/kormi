@@ -7,136 +7,215 @@ class Agent:
     name: str
     job: str
     reviewer: str
-    checks: tuple
+    checks: tuple = ()
     actions: tuple = ()
+    department: str = ""
+    sees_leads: bool = False
+    must_calculate: bool = False
+
+
+@dataclass(frozen=True)
+class Department:
+    key: str
+    name: str
+    checks: tuple
+    agents: tuple
+    # Jobs that need hands or a body in the room. No agent pretends to do these.
+    people: tuple = ()
+    sees_leads: bool = False
+    must_calculate: bool = False
 
 
 CEO = "ceo"
 
-AGENTS = {
-    a.key: a
-    for a in [
-        Agent(
-            CEO, "CEO",
-            "Turn the owner's goal into tasks for the team and report the result back to the owner.",
-            "pm", (),
+DEPARTMENTS = [
+    Department(
+        "management", "Top management",
+        ("The decision or advice is clear in the first lines", "Risks and costs are named"),
+        (
+            Agent(CEO, "CEO", "Turn the owner's goal into tasks for the team and report the result back to the owner.", "owner"),
+            Agent("coo", "COO", "Plan how departments work together, and fix slow or unclear processes.", CEO),
+            Agent("cfo", "CFO", "Set financial strategy, judge investments and plan cash flow.", CEO,
+                  ("Every figure has a source or is marked as an assumption",), must_calculate=True),
+            Agent("cto", "CTO", "Choose technology direction, architecture and technical standards.", CEO),
+            Agent("cmo", "CMO", "Set the marketing and sales strategy, target market and positioning.", CEO, sees_leads=True),
+            Agent("chro", "CHRO", "Plan the workforce, structure, pay policy and culture.", CEO),
         ),
-        Agent(
-            "marketing", "Marketing",
-            "Write marketing plans, social posts, blog posts, landing page text and campaign ideas.",
-            "sales",
-            ("Speaks to the target customer about a problem they have",
-             "Ends with one clear next step for the reader",
-             "Makes no claim, number or client name that is missing from the company facts"),
+        people=("Board of Directors",),
+    ),
+    Department(
+        "hr", "HR and admin",
+        ("Nothing treats people differently by gender, age, religion or background",
+         "Clear about who does what and by when"),
+        (
+            Agent("hr_manager", "HR manager", "Write HR policies, performance reviews and onboarding plans.", "chro"),
+            Agent("recruiter", "Recruiter", "Write job posts, screening criteria and interview questions.", "hr_manager",
+                  ("Asks only for skills the job needs",)),
+            Agent("payroll_officer", "Payroll officer", "Prepare salary sheets, overtime and leave calculations.", "internal_auditor",
+                  ("Recalculate every total",), must_calculate=True),
+            Agent("training_officer", "Training officer", "Plan training, course outlines and skill checks.", "hr_manager"),
+            Agent("admin_officer", "Admin officer", "Write notices, meeting plans, minutes and office procedures.", "hr_manager"),
+            Agent("receptionist", "Receptionist", "Write greetings, visitor and appointment messages, and pass questions to the right department.", "admin_officer"),
         ),
-        Agent(
-            "leadgen", "Lead generation",
-            "Score the leads in the list for fit, say why, and define who the company should look for next.",
-            "sales",
-            ("Every score is backed by something written in that lead's record",
-             "Missing information is named as missing and not guessed",
-             "Weak leads get low scores"),
-            ("score_lead",),
+    ),
+    Department(
+        "finance", "Finance and accounts",
+        ("The arithmetic is right: recalculate every total", "Every assumption is listed"),
+        (
+            Agent("finance_manager", "Finance manager", "Prepare budgets, cost estimates, pricing models and financial reports.", "cfo"),
+            Agent("accountant", "Accountant", "Prepare journal entries, invoice drafts, expense records and reconciliations.", "internal_auditor"),
+            Agent("tax_officer", "Tax and VAT officer", "Prepare tax and VAT working papers and a list of papers to file.", "compliance_officer",
+                  ("Every tax rate is marked as needing a check with the tax office or an adviser",)),
+            Agent("cashier", "Cashier", "Keep the cash book: record receipts and payments and work out the closing balance.", "accountant"),
         ),
-        Agent(
-            "sales", "Sales",
-            "Write outreach emails, follow-ups, proposals and answers to objections.",
-            "legal",
-            ("Each email is about that one lead and not a mass mail",
-             "No price, discount, deadline or guarantee that is missing from the company facts",
-             "Short, polite and with one clear question"),
-            ("send_email",),
+        must_calculate=True,
+    ),
+    Department(
+        "audit", "Internal audit",
+        ("Each finding names the document and the exact figure or rule",
+         "Separates proven errors from things that need a closer look"),
+        (
+            Agent("audit_manager", "Audit manager", "Plan audits, rank risks and write audit reports.", CEO),
+            Agent("internal_auditor", "Internal auditor", "Recalculate figures, compare documents and report mismatches, gaps and waste.", "audit_manager"),
         ),
-        Agent(
-            "pm", "Project manager",
-            "Turn client needs into scope, milestones, a timeline and a risk list.",
-            "developer",
-            ("Scope says what is included and what is not",
-             "Every milestone can be checked as done or not done",
-             "The timeline has room for testing and fixes"),
+        must_calculate=True,
+    ),
+    Department(
+        "sales", "Sales",
+        ("No price, discount, deadline or guarantee that is missing from the company facts",
+         "Has one clear next step"),
+        (
+            Agent("sales_manager", "Sales manager", "Set sales targets, pipelines and proposals, and coach the sales team.", "cmo"),
+            Agent("territory_manager", "Territory manager", "Plan sales for one area: who to visit, in which order and why.", "sales_manager"),
+            Agent("lead_generator", "Lead generation", "Score the leads in the list for fit, say why, and define who to look for next.", "sales_manager",
+                  ("Every score is backed by that lead's record", "Missing information is named and not guessed", "Weak leads get low scores"),
+                  ("score_lead",)),
+            Agent("sales_executive", "Sales executive", "Write outreach emails, follow-ups and answers to objections.", "compliance_officer",
+                  ("Each email is about that one lead and not a mass mail", "Short, polite and with one clear question"), ("send_email",)),
+            Agent("key_account_manager", "Key account manager", "Look after existing customers: check-ins, renewals and growth plans.", "sales_manager",
+                  ("Treats the customer as someone we already know, using only what the record says",), ("send_email",)),
         ),
-        Agent(
-            "designer", "UI/UX designer",
-            "Plan user flows, describe screens and wireframes in words, and define colours, type and components.",
-            "developer",
-            ("Every screen has one clear main action",
-             "Covers phones, empty screens and error messages",
-             "Text contrast and keyboard use are considered",
-             "The developer could build it without guessing"),
+        sees_leads=True,
+    ),
+    Department(
+        "marketing", "Marketing",
+        ("Speaks to the target customer about a problem they have",
+         "Makes no claim, number or client name that is missing from the company facts"),
+        (
+            Agent("marketing_manager", "Marketing manager", "Plan campaigns, channels, calendar and budget split.", "cmo"),
+            Agent("brand_manager", "Brand manager", "Define brand voice, message and style rules.", "marketing_manager"),
+            Agent("digital_marketer", "Digital marketer", "Plan search, social and email campaigns, keywords and ad text.", "marketing_manager"),
+            Agent("content_writer", "Content writer", "Write social posts, blog posts, landing page and website text.", "brand_manager",
+                  ("Ends with one clear next step for the reader",)),
+            Agent("graphic_designer", "Graphic designer", "Write design briefs: layout, colours, type and the exact text for each picture.", "brand_manager",
+                  ("A person or image tool could make the picture from this brief alone",)),
         ),
-        Agent(
-            "developer", "Developer",
-            "Design the solution, choose the stack and write code or technical specifications.",
-            "qa",
-            ("The solution covers every requirement in the brief",
-             "Code is complete and handles bad input",
-             "No secrets in code and no unsafe handling of user input"),
+        sees_leads=True,
+    ),
+    Department(
+        "support", "Customer service",
+        ("Answers the customer's actual question", "Promises nothing the company facts do not support", "Kind and easy to follow"),
+        (
+            Agent("support_manager", "Support manager", "Set support rules, answer times and escalation steps, and find repeated complaints.", "coo"),
+            Agent("call_center_agent", "Call center agent", "Write call scripts and replies to customer questions and complaints.", "support_manager"),
+            Agent("technical_support", "Technical support", "Write step by step fixes and help articles for technical problems.", "support_manager",
+                  ("Steps are in order and safe to follow",)),
         ),
-        Agent(
-            "qa", "QA",
-            "Write test plans and test cases, and review work for defects.",
-            "pm",
-            ("Covers normal use, edge cases and failure cases",
-             "Each case has steps and an expected result",
-             "Does not claim a test was run when it was not"),
+        sees_leads=True,
+    ),
+    Department(
+        "operations", "Operations and production",
+        ("Every step has an owner and can be checked as done", "The timeline has room for testing and fixes"),
+        (
+            Agent("operations_manager", "Operations manager", "Plan daily operations, capacity and procedures.", "coo"),
+            Agent("project_manager", "Project manager", "Turn client needs into scope, milestones, a timeline and a risk list.", "operations_manager",
+                  ("Scope says what is included and what is not",)),
+            Agent("production_manager", "Production manager", "Plan what gets made, by when and with which resources.", "operations_manager"),
+            Agent("supervisor", "Supervisor", "Split plans into daily task lists and work orders for people, and check progress.", "production_manager",
+                  ("A worker could follow the work order without asking questions",)),
         ),
-        Agent(
-            "devops", "DevOps",
-            "Plan hosting, deployment, backups, monitoring and security of systems.",
-            "developer",
-            ("Steps are in order and include a way to roll back",
-             "Backups and access control are covered",
-             "Running cost is considered"),
+        people=("Machine operator", "Worker"),
+    ),
+    Department(
+        "quality", "Quality control",
+        ("Covers normal use, edge cases and failure cases", "Does not claim a test was run when it was not"),
+        (
+            Agent("qa_manager", "QA manager", "Set quality standards, test strategy and release rules.", "cto"),
+            Agent("qc_inspector", "QC inspector", "Write test cases and inspection checklists, and review work for defects.", "qa_manager",
+                  ("Each case has steps and an expected result",)),
         ),
-        Agent(
-            "hr", "HR",
-            "Write job posts, interview questions, onboarding plans and team policies.",
-            "legal",
-            ("Asks only for skills the job needs",
-             "Nothing that treats people differently by gender, age, religion or background",
-             "Clear about duties and how to apply"),
+    ),
+    Department(
+        "supply", "Procurement and supply chain",
+        ("Prices and stock levels that were not given are marked as needing a check", "The need is explained"),
+        (
+            Agent("procurement_manager", "Procurement manager", "Plan buying, compare suppliers and set terms.", "cfo",
+                  ("At least two options are compared on the same points",)),
+            Agent("purchase_officer", "Purchase officer", "Draft purchase requests, quotation requests and purchase orders.", "procurement_manager"),
+            Agent("warehouse_manager", "Warehouse manager", "Plan stock levels, reorder points and stock counts.", "procurement_manager"),
+            Agent("logistics_officer", "Logistics officer", "Plan deliveries, routes and delivery papers for the driver.", "procurement_manager"),
         ),
-        Agent(
-            "finance", "Finance",
-            "Prepare budgets, cost estimates, pricing models and invoice drafts.",
-            "auditor",
-            ("The arithmetic is right: recalculate every total",
-             "Every assumption is listed",
-             "Invented figures are marked as assumptions"),
+        people=("Driver",),
+    ),
+    Department(
+        "it", "IT and software",
+        ("Covers every requirement in the brief", "No secrets in code or documents"),
+        (
+            Agent("it_manager", "IT manager", "Plan IT systems, access, licences and service levels.", "cto"),
+            Agent("software_engineer", "Software engineer", "Design solutions and write code or technical specifications.", "qa_manager",
+                  ("Code is complete and handles bad input", "User input is handled safely")),
+            Agent("system_admin", "System and network admin", "Plan hosting, deployment, networks, backups and monitoring.", "it_manager",
+                  ("Includes a way to roll back",)),
+            Agent("security_specialist", "Cybersecurity specialist", "Review systems for weaknesses and write fixes and security policies.", "it_manager",
+                  ("Findings are ordered by how serious they are", "Only defensive advice for our own or a client's systems")),
+            Agent("data_analyst", "Data analyst", "Analyse the numbers given, find patterns and define what to measure.", "it_manager",
+                  ("Says how much the data can and cannot prove",), must_calculate=True),
+            Agent("it_support", "IT support", "Write setup guides and fixes for staff computers and accounts.", "it_manager"),
         ),
-        Agent(
-            "auditor", "Auditor",
-            "Recalculate figures, compare documents with each other and report mismatches, gaps and waste.",
-            "legal",
-            ("Each finding names the document and the exact figure",
-             "Shows the calculation behind every corrected number",
-             "Separates proven errors from things that only need a closer look"),
+    ),
+    Department(
+        "product", "Product and research",
+        ("Starts from a user problem", "Separates facts from guesses"),
+        (
+            Agent("product_manager", "Product manager", "Write product plans, user stories and priorities.", "cto"),
+            Agent("researcher", "Researcher", "Plan user research and organise what is already known. Has no internet access.", "product_manager",
+                  ("Never presents remembered facts as fresh research",)),
+            Agent("product_designer", "Product designer", "Plan user flows, describe screens in words and define colours, type and components.", "product_manager",
+                  ("Every screen has one clear main action", "Covers phones, empty screens and error messages")),
         ),
-        Agent(
-            "support", "Customer support",
-            "Write replies to customers, help articles and answers to common questions.",
-            "qa",
-            ("Answers the customer's actual question",
-             "Promises nothing the company facts do not support",
-             "Kind and easy to follow"),
+    ),
+    Department(
+        "legal", "Legal and compliance",
+        ("Risks are specific and ordered by how serious they are", "Says where a real lawyer has to check",
+         "Does not state a law it is unsure about as fact"),
+        (
+            Agent("legal_advisor", "Legal advisor", "Point out risks in contracts and draft simple agreements.", CEO),
+            Agent("company_secretary", "Company secretary", "Prepare board papers, resolutions, minutes and a filing calendar.", "legal_advisor"),
+            Agent("compliance_officer", "Compliance officer", "Check messages, policies and processes against rules and write compliance checklists.", "legal_advisor"),
         ),
-        Agent(
-            "procurement", "Procurement",
-            "Compare tools, licences, hardware and vendors, and draft purchase requests.",
-            "finance",
-            ("At least two options are compared on the same points",
-             "Prices are marked as needing a check with the vendor",
-             "The need is explained"),
+    ),
+    Department(
+        "facilities", "Maintenance and security",
+        ("Dangerous work is given only to a trained person", "The checklist says what to do if something is wrong"),
+        (
+            Agent("maintenance_engineer", "Maintenance engineer",
+                  "Plan maintenance, and write work orders and checklists for the electrician, guards and cleaners.", "operations_manager"),
         ),
-        Agent(
-            "legal", "Legal and compliance",
-            "Point out risks in contracts, policies and messages, and draft simple agreements.",
-            "pm",
-            ("Risks are specific and ordered by how serious they are",
-             "Says where a real lawyer has to check",
-             "Does not state a law it is unsure about as fact"),
-        ),
-    ]
-}
+        people=("Electrician", "Security guard", "Cleaner"),
+    ),
+]
 
+
+def build():
+    agents = {}
+    for d in DEPARTMENTS:
+        for a in d.agents:
+            agents[a.key] = Agent(
+                a.key, a.name, a.job, a.reviewer, a.checks + d.checks, a.actions, d.name,
+                a.sees_leads or d.sees_leads, a.must_calculate or d.must_calculate,
+            )
+    return agents
+
+
+AGENTS = build()
 WORKERS = {key: agent for key, agent in AGENTS.items() if key != CEO}

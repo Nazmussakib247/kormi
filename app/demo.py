@@ -4,7 +4,7 @@ import json
 import re
 import time
 
-from app.engine import Action, Plan, PlannedTask, Report, Review, Work
+from app.engine import Action, Plan, PlannedTask, Report, Review, ReviewStep, Work, WorkStep
 
 
 class DemoLLM:
@@ -19,8 +19,10 @@ class DemoLLM:
         name = agent.group(1) if agent else "CEO"
         if shape is Plan:
             return self.plan(prompt)
-        if shape is Review:
-            return self.review(system, prompt)
+        if shape is ReviewStep:
+            if "| **Total** |" in prompt and "steps so far" not in prompt:
+                return ReviewStep(why="Check the total myself.", tool="calculator", arguments={"expression": "300 + 600 + 200"})
+            return ReviewStep(final=self.review(system, prompt))
         if shape is Report:
             return Report(report=(
                 "## Result\nThe team finished the demo tasks. The post, the lead scores, the emails and the budget are ready to read.\n\n"
@@ -28,30 +30,41 @@ class DemoLLM:
                 "2. Add an API key to replace these canned answers with real work.\n\n"
                 "*This is a demo run. Every text in it is a fixed example.*"
             ))
-        return self.work(name, prompt)
+        return self.next_step(name, prompt)
+
+    def next_step(self, name, prompt):
+        done = prompt.count("\nResult: ")
+        if name in ("Lead generation", "Sales executive") and done == 0:
+            return WorkStep(why="See who is in the list.", tool="list_leads", arguments={"query": "", "page": 1})
+        if name == "Accountant" and done == 0:
+            return WorkStep(why="Add up the cost.", tool="calculator", arguments={"expression": "3*100 + 6*100 + 2*100"})
+        if name == "Sales executive" and done == 1 and "sent back with this feedback" in prompt:
+            return WorkStep(why="Keep this lesson.", tool="remember",
+                            arguments={"text": "Start every first email with something from that lead's own record."})
+        return WorkStep(final=self.work(name, prompt))
 
     def leads(self, prompt):
-        found = re.search(r"Lead records:\n(\[.*?\])\n?(?:\n|$)", prompt, re.S)
-        return json.loads(found.group(1)) if found else []
+        found = re.search(r'^Result: (\{"leads".*\})$', prompt, re.M)
+        return json.loads(found.group(1))["leads"] if found else []
 
     def plan(self, prompt):
         tasks = [
-            PlannedTask(agent="marketing", title="Write a post about slow, outdated websites",
+            PlannedTask(agent="content_writer", title="Write a post about slow, outdated websites",
                         brief="One LinkedIn post for small business owners that explains the problem and invites them to a free site check."),
-            PlannedTask(agent="leadgen", title="Score the leads in the list",
+            PlannedTask(agent="lead_generator", title="Score the leads in the list",
                         brief="Give every lead a fit score from 0 to 100 with a reason taken from its record."),
-            PlannedTask(agent="finance", title="Budget for one website project",
+            PlannedTask(agent="accountant", title="Budget for one website project",
                         brief="Cost table for a five page website, with totals and assumptions."),
         ]
         if "Leads in the list: 0" not in prompt:
-            tasks.insert(2, PlannedTask(agent="sales", title="First email to the best leads", depends_on=[2],
+            tasks.insert(2, PlannedTask(agent="sales_executive", title="First email to the best leads", depends_on=[2],
                                         brief="A short, personal email to each lead that scored well and has an email address."))
         return Plan(summary="Marketing brings attention, lead generation finds who fits, sales writes to them, "
                             "and finance prepares the numbers for a first offer.", tasks=tasks)
 
     def work(self, name, prompt):
         again = "sent back with this feedback" in prompt
-        if name == "Marketing":
+        if name == "Content writer":
             ending = ("\n\nSend us your website address and we will reply with the three things to fix first."
                       if again else "\n\nContact us to learn more about our services.")
             return Work(summary="Second version, with one clear next step for the reader." if again else "LinkedIn post about slow websites.",
@@ -67,7 +80,7 @@ class DemoLLM:
                         actions=[Action(type="score_lead", lead_id=l["id"], score=s,
                                         reason="Has notes and an email address." if l["has_email"] else "No email address in the record.")
                                  for l, s in scored])
-        if name == "Sales":
+        if name == "Sales executive":
             chosen = [l for l in self.leads(prompt) if l["can_email"]][:3]
             actions = []
             for l in chosen:
@@ -86,7 +99,7 @@ class DemoLLM:
             return Review(approved=False, score=4, feedback="The opening line could go to anyone. Start each email with something from that lead's own record.")
         if "Contact us to learn more" in prompt:
             return Review(approved=False, score=5, feedback="The ending is vague. Tell the reader one exact thing to do and what they get for it.")
-        if "Finance agent" in system.split("reviewing", 1)[-1]:
+        if "Accountant agent" in system.split("reviewing", 1)[-1]:
             return Review(approved=True, score=8, feedback="The totals add up and the day rate is marked as an assumption.")
         if "Lead generation agent" in system.split("reviewing", 1)[-1]:
             return Review(approved=True, score=8, feedback="Each score points to something in the record.")

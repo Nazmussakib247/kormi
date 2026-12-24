@@ -1,0 +1,200 @@
+import ast
+import json
+import operator
+import re
+from decimal import ROUND_HALF_UP, Decimal
+
+from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy import or_, select
+
+from app.agents import AGENTS
+from app.db import Lead, Memory, Run, Task
+
+RESULT_LIMIT = 10000
+MEMORIES_PER_TASK = 3
+
+
+class ToolError(Exception):
+    """A message the agent can read and act on."""
+
+
+OPERATORS = {
+    ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv,
+    ast.FloorDiv: operator.floordiv, ast.Mod: operator.mod, ast.USub: operator.neg, ast.UAdd: operator.pos,
+}
+
+
+def round_half_up(value, digits=Decimal(0)):
+    if digits != int(digits) or not 0 <= digits <= 10:
+        raise ToolError("round takes 0 to 10 decimal places")
+    return value.quantize(Decimal(1).scaleb(-int(digits)), rounding=ROUND_HALF_UP)
+
+
+FUNCTIONS = {"sum": lambda *n: sum(n, Decimal(0)), "min": min, "max": max, "abs": abs, "round": round_half_up}
+
+
+def evaluate(node):
+    if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+        return Decimal(str(node.value))
+    if isinstance(node, ast.UnaryOp) and type(node.op) in OPERATORS:
+        return OPERATORS[type(node.op)](evaluate(node.operand))
+    if isinstance(node, ast.BinOp):
+        left, right = evaluate(node.left), evaluate(node.right)
+        if isinstance(node.op, ast.Pow):
+            if abs(right) > 100 or abs(left) > 10**9:
+                raise ToolError("that power is too large")
+            return left ** right
+        if type(node.op) in OPERATORS:
+            return OPERATORS[type(node.op)](left, right)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in FUNCTIONS and not node.keywords:
+        args = node.args
+        if len(args) == 1 and isinstance(args[0], (ast.List, ast.Tuple)):
+            args = args[0].elts
+        return FUNCTIONS[node.func.id](*[evaluate(a) for a in args])
+    raise ToolError("use only numbers, + - * / // % **, brackets, and sum, min, max, abs, round")
+
+
+def calculate(expression):
+    """Work out a sum without running it as code. Decimal keeps money exact."""
+    # Bangla digits work too.
+    expression = "".join(str(int(c)) if c.isdecimal() else c for c in expression.strip())
+    try:
+        value = evaluate(ast.parse(expression, mode="eval").body)
+    except ToolError:
+        raise
+    except (SyntaxError, ValueError, TypeError, RecursionError, MemoryError):
+        raise ToolError("that is not a sum I can read. Write it like (3*100 + 250) * 1.15, without commas or units")
+    except ArithmeticError:
+        raise ToolError("that sum has no answer, for example because it divides by zero")
+    if not value.is_finite() or abs(value) >= Decimal(10) ** 17:
+        raise ToolError("the result is too large")
+    text = f"{round(value, 10):f}"
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+def words(text):
+    return {w for w in re.split(r"[\s.,;:!?()\[\]{}\"'।|*#`/\\-]+", text.lower()) if len(w) > 1}
+
+
+class CalculatorIn(BaseModel):
+    expression: str = Field(min_length=1, max_length=500)
+
+
+class SearchIn(BaseModel):
+    query: str = Field(min_length=2, max_length=200)
+
+
+class RememberIn(BaseModel):
+    text: str = Field(min_length=10, max_length=300)
+
+
+class ReadTaskIn(BaseModel):
+    number: int
+
+
+class ListLeadsIn(BaseModel):
+    query: str = Field(default="", max_length=100)
+    page: int = Field(default=1, ge=1, le=100)
+
+
+def calculator(ctx, data):
+    return f"{data.expression.strip()} = {calculate(data.expression)}"
+
+
+def search_memory(ctx, data):
+    """Look through saved lessons and the approved work of earlier goals."""
+    wanted = words(data.query)
+    found = []
+    for m in ctx.db.scalars(select(Memory).where(Memory.active, Memory.demo == ctx.run.demo).order_by(Memory.id.desc()).limit(500)):
+        found.append((len(wanted & words(m.text)) * 2, f"Lesson from {label(m.agent)}: {m.text}"))
+    earlier = (
+        select(Task).join(Run, Run.id == Task.run_id)
+        .where(Task.status == "approved", Task.run_id != ctx.run.id, Run.demo == ctx.run.demo)
+        .order_by(Task.id.desc()).limit(200)
+    )
+    for t in ctx.db.scalars(earlier):
+        score = len(wanted & words(f"{t.title} {t.brief} {t.output['document']}"))
+        found.append((score, f"Earlier work by {label(t.agent)}, {t.title}:\n{t.output['document'][:1200]}"))
+    best = sorted((f for f in found if f[0]), key=lambda f: -f[0])[:4]
+    return "\n\n".join(text for _, text in best) or "Nothing about that in memory."
+
+
+def remember(ctx, data):
+    mine = ctx.db.scalars(select(Memory).where(Memory.task_id == ctx.task.id, Memory.from_owner.is_(False))).all()
+    if any(m.text == data.text for m in mine):
+        return "Already noted."
+    if len(mine) >= MEMORIES_PER_TASK:
+        raise ToolError(f"only {MEMORIES_PER_TASK} notes are allowed for one task")
+    ctx.db.add(Memory(agent=ctx.agent.key, task_id=ctx.task.id, text=data.text, demo=ctx.run.demo))
+    return "Noted. It counts once your reviewer approves this task."
+
+
+def read_task(ctx, data):
+    task = ctx.db.scalar(select(Task).where(Task.run_id == ctx.run.id, Task.number == data.number))
+    if task is None or task.id == ctx.task.id or task.status != "approved":
+        raise ToolError("there is no approved task with that number in this goal")
+    return f"{task.title}, by {label(task.agent)}:\n{task.output['document']}"
+
+
+def list_leads(ctx, data):
+    from app.engine import why_not_email
+
+    leads = select(Lead).order_by(Lead.score.desc().nulls_first(), Lead.id)
+    if data.query:
+        like = f"%{data.query}%"
+        leads = leads.where(or_(Lead.company.ilike(like), Lead.person.ilike(like), Lead.notes.ilike(like)))
+    rows = ctx.db.scalars(leads.offset((data.page - 1) * 15).limit(16)).all()
+    if not rows:
+        return "No leads found."
+    return json.dumps({
+        "leads": [
+            {"id": l.id, "company": l.company, "person": l.person, "has_email": bool(l.email), "notes": l.notes[:300],
+             "status": l.status, "score": l.score, "can_email": not why_not_email(l)}
+            for l in rows[:15]
+        ],
+        "more_pages": len(rows) > 15,
+    }, ensure_ascii=False)
+
+
+def label(key):
+    return "the owner" if key == "owner" else AGENTS[key].name if key in AGENTS else key
+
+
+class Tool:
+    def __init__(self, function, shape, about):
+        self.name, self.function, self.shape, self.about = function.__name__, function, shape, about
+
+
+TOOLS = {t.name: t for t in [
+    Tool(calculator, CalculatorIn, 'Works out a sum exactly. Arguments: {"expression": "(3*100 + 250) * 1.15"}'),
+    Tool(search_memory, SearchIn, 'Searches lessons and approved work from earlier goals. Arguments: {"query": "website price"}'),
+    Tool(read_task, ReadTaskIn, 'Reads the full result of an approved task in this goal. Arguments: {"number": 2}'),
+    Tool(list_leads, ListLeadsIn, 'Lists leads, 15 to a page. Arguments: {"query": "clinic", "page": 1}. Leave query empty for all'),
+    Tool(remember, RememberIn, 'Saves a short lesson that will help with later goals. Arguments: {"text": "..."}'),
+]}
+
+
+def tools_for(agent, reviewing):
+    names = ["calculator", "search_memory", "read_task"]
+    if agent.sees_leads:
+        names.append("list_leads")
+    if not reviewing:
+        names.append("remember")
+    return names
+
+
+class Context:
+    def __init__(self, db, run, task, agent):
+        self.db, self.run, self.task, self.agent = db, run, task, agent
+
+
+def use(ctx, name, arguments):
+    """Run a tool. Mistakes come back as text, so the agent can correct itself."""
+    tool = TOOLS[name]
+    try:
+        return tool.function(ctx, tool.shape.model_validate(arguments))[:RESULT_LIMIT], True
+    except ValidationError as e:
+        first = e.errors()[0]
+        return f"Error: {'.'.join(map(str, first['loc']))}: {first['msg']}", False
+    except ToolError as e:
+        return f"Error: {e}", False

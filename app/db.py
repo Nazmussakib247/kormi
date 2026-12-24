@@ -95,6 +95,38 @@ class Note(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
+class ToolUse(Base):
+    """One tool an agent chose to use, and what came back."""
+
+    __tablename__ = "tool_uses"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id"), index=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"), index=True)
+    # Which version of the work this belongs to, and whether it was for writing or reviewing it.
+    version: Mapped[int] = mapped_column(Integer)
+    role: Mapped[str] = mapped_column(String(10))
+    agent: Mapped[str] = mapped_column(String(30))
+    tool: Mapped[str] = mapped_column(String(30))
+    why: Mapped[str] = mapped_column(Text, default="")
+    arguments: Mapped[dict] = mapped_column(JSON)
+    result: Mapped[str] = mapped_column(Text)
+    ok: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class Memory(Base):
+    __tablename__ = "memories"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    agent: Mapped[str] = mapped_column(String(30), index=True)
+    task_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id"), nullable=True)
+    text: Mapped[str] = mapped_column(Text)
+    from_owner: Mapped[bool] = mapped_column(Boolean, default=False)
+    # An agent's own note only counts after a reviewer has approved the task.
+    active: Mapped[bool] = mapped_column(Boolean, default=False)
+    demo: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
 class Email(Base):
     __tablename__ = "emails"
     id: Mapped[int] = mapped_column(primary_key=True)

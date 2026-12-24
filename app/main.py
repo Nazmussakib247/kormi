@@ -16,8 +16,8 @@ from sqlalchemy import func, select
 from starlette.middleware.sessions import SessionMiddleware
 
 from app import config, mailer
-from app.agents import AGENTS
-from app.db import Email, Lead, Note, Run, Task, get_company, make_session_factory, now
+from app.agents import AGENTS, DEPARTMENTS
+from app.db import Email, Lead, Memory, Note, Run, Task, ToolUse, get_company, make_session_factory, now
 from app.demo import DemoLLM
 from app.engine import Engine, Worker, owner_decision
 from app.llm import LLM
@@ -147,6 +147,7 @@ def create_app(sessions=None, llm=None, start_worker=True):
             "email_ready": mailer.ready(),
             "company": row(company),
             "agents": [{"key": a.key, "name": a.name, "job": a.job, "reviewer": a.reviewer} for a in AGENTS.values()],
+            "departments": [{"name": d.name, "agents": [a.key for a in d.agents], "people": d.people} for d in DEPARTMENTS],
             "runs": [
                 {"id": r.id, "goal": r.goal, "status": r.status, "waiting": dict(map(tuple, waiting)).get(r.id, 0)}
                 for r in runs
@@ -217,6 +218,16 @@ def create_app(sessions=None, llm=None, start_worker=True):
         db.delete(get_or_404(db, Lead, lead_id))
         db.commit()
 
+    @app.get("/api/memories", dependencies=signed_in)
+    def list_memories(db=Depends(database)):
+        found = select(Memory).where(Memory.active, Memory.demo == llm.demo).order_by(Memory.id.desc()).limit(200)
+        return [row(m) for m in db.scalars(found)]
+
+    @app.delete("/api/memories/{memory_id}", dependencies=signed_in, status_code=204)
+    def forget(memory_id: int, db=Depends(database)):
+        db.delete(get_or_404(db, Memory, memory_id))
+        db.commit()
+
     # The public form on /contact. This is how strangers become leads.
     @app.post("/api/contact", dependencies=[Depends(RateLimit(60, 600))])
     def contact(data: ContactIn, db=Depends(database)):
@@ -252,6 +263,7 @@ def create_app(sessions=None, llm=None, start_worker=True):
         run = get_or_404(db, Run, run_id)
         tasks = db.scalars(select(Task).where(Task.run_id == run_id).order_by(Task.number)).all()
         notes = db.scalars(select(Note).where(Note.run_id == run_id).order_by(Note.id)).all()
+        uses = db.scalars(select(ToolUse).where(ToolUse.run_id == run_id).order_by(ToolUse.id)).all()
         emails = db.scalars(
             select(Email).join(Task, Task.id == Email.task_id).where(Task.run_id == run_id).order_by(Email.id)
         ).all()
@@ -261,6 +273,7 @@ def create_app(sessions=None, llm=None, start_worker=True):
             **row(run),
             "tasks": [
                 {**row(t), "notes": [row(n) for n in notes if n.task_id == t.id],
+                 "tools": [row(u) for u in uses if u.task_id == t.id],
                  "emails": [row(e) for e in emails if e.task_id == t.id]}
                 for t in tasks
             ],
