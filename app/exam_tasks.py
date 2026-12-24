@@ -6,6 +6,7 @@ number(...) and says(...) are checked by code, so a confident wrong answer still
 import ast
 import re
 
+from app import sandbox
 from app.code_checks import python_blocks
 
 
@@ -64,6 +65,29 @@ def visits(order):
         route = "".join(b for a, b in zip([None, *named], named) if a != b).upper()
         return "" if order in route else f"the order of the visits is not {', '.join(order)}"
     return check
+
+
+def works(tests):
+    """Run the agent's code together with our own tests."""
+    def check(work):
+        code = "\n\n".join(b for b in python_blocks(work.document) if "def " in b)
+        result, ok = sandbox.run(f"{code}\n\n{tests}")
+        return "" if ok else f"the code fails our tests: {result[-300:]}"
+    return check
+
+
+SPLIT_TESTS = """
+for total, people in ((10, 3), (0, 4), (7, 7), (1, 5), (1000, 6)):
+    parts = split_total(total, people)
+    assert sum(parts) == total, (total, people, parts)
+    assert len(parts) == people and max(parts) - min(parts) <= 1, (total, people, parts)
+for bad in ((10, 0), (10, -2)):
+    try:
+        split_total(*bad)
+    except Exception:
+        continue
+    raise AssertionError(f"accepts {bad}")
+"""
 
 
 def has_python(name):
@@ -150,7 +174,7 @@ TASKS = {
                           visits("ACB"), says("driver")),
     "it_manager": ("A developer leaves on Friday. Write the checklist for accounts, devices and shared passwords.", says("password", "github|repositor|email", "laptop|device")),
     "software_engineer": ("Write a Python function split_total(total, people) that splits a whole number of taka so that the parts differ by at most 1 and add up to the total. Handle bad input.",
-                          has_python("split_total")),
+                          has_python("split_total"), works(SPLIT_TESTS)),
     "system_admin": ("Plan how to move a customer's website to a new server with little downtime.", says("backup", "roll ?back|go back|restore", "dns")),
     "security_specialist": ("Our login code builds the SQL text by joining the user name into it. Explain the risk and show the fix.", says("injection", "parameter|prepared|placeholder")),
     "data_analyst": ("In May the site had 400 visits and 20 messages. In June it had 500 visits and 20 messages. Compare the two months.", number(5, 4)),

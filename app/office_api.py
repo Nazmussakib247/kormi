@@ -1,0 +1,281 @@
+"""Routes for the records, tickets, posts and AI services. main.py adds them behind the owner's login."""
+
+import time
+from typing import Literal
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import BaseModel, EmailStr, Field, ValidationError
+from sqlalchemy import func, select
+
+from app import books, config, providers
+from app.db import AIProvider, Email, Invoice, MoneyEntry, Post, Ticket, get_company, now
+from app.engine import Review
+from app.keys import lock, unlock
+from app.llm import parse_json
+from app.picture import Picture, draw
+
+
+class PaymentIn(BaseModel):
+    amount: books.Decimal = Field(gt=0, le=10**12, decimal_places=2)
+    day: books.date | None = None
+
+
+class InvoiceChange(BaseModel):
+    status: Literal["sent", "cancelled"]
+
+
+class TicketIn(BaseModel):
+    person: str = Field(min_length=1, max_length=120)
+    company: str = Field(default="", max_length=160)
+    email: EmailStr | Literal[""] = ""
+    message: str = Field(min_length=5, max_length=5000)
+
+
+class TicketChange(BaseModel):
+    status: Literal["open", "answered", "closed"]
+
+
+class PublishIn(BaseModel):
+    png: str = Field(default="", max_length=8_000_000)
+    by_hand: bool = False
+
+
+class ProviderIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    kind: Literal["openai", "anthropic", "gemini"]
+    url: str = Field(pattern=r"^https?://", max_length=300)
+    key: str = Field(default="", max_length=600)
+    model: str = Field(min_length=1, max_length=120)
+    role: Literal["both", "worker", "reviewer"] = "both"
+    active: bool = True
+
+
+class ModelsIn(BaseModel):
+    kind: Literal["openai", "anthropic", "gemini"]
+    url: str = Field(pattern=r"^https?://", max_length=300)
+    key: str = Field(default="", max_length=600)
+    provider_id: int | None = None
+
+
+def build(database, sessions, llm):
+    api = APIRouter()
+
+    def find(db, model, item_id):
+        item = db.get(model, item_id)
+        if item is None:
+            raise HTTPException(404, "Not found.")
+        return item
+
+    def table(name):
+        if name not in books.TABLES:
+            raise HTTPException(404, "Not found.")
+        return books.TABLES[name]
+
+    def read(shape, data):
+        try:
+            return shape.model_validate(data)
+        except ValidationError as e:
+            first = e.errors()[0]
+            raise HTTPException(422, f"{'.'.join(map(str, first['loc']))}: {first['msg']}")
+
+    @api.get("/books/summary")
+    def summary(month: str = Query(default="", pattern=r"^(\d{4}-(0[1-9]|1[0-2]))?$"), db=Depends(database)):
+        return books.summary(db, month)
+
+    @api.get("/records/{name}")
+    def list_records(name: str, db=Depends(database)):
+        model, _ = table(name)
+        order = (MoneyEntry.day.desc(), MoneyEntry.id.desc()) if model is MoneyEntry else (model.id.desc(),)
+        return [books.row(r) for r in db.scalars(select(model).order_by(*order).limit(500))]
+
+    @api.post("/records/{name}", status_code=201)
+    def add_record(name: str, data: dict, db=Depends(database)):
+        model, shape = table(name)
+        item = model(**read(shape, data).model_dump())
+        db.add(item)
+        db.commit()
+        return books.row(item)
+
+    @api.put("/records/{name}/{item_id}")
+    def change_record(name: str, item_id: int, data: dict, db=Depends(database)):
+        model, shape = table(name)
+        item = find(db, model, item_id)
+        if getattr(item, "invoice_id", None):
+            raise HTTPException(409, "This entry belongs to an invoice.")
+        for key, value in read(shape, data).model_dump().items():
+            setattr(item, key, value)
+        db.commit()
+        return books.row(item)
+
+    @api.delete("/records/{name}/{item_id}", status_code=204)
+    def delete_record(name: str, item_id: int, db=Depends(database)):
+        item = find(db, table(name)[0], item_id)
+        if getattr(item, "invoice_id", None):
+            raise HTTPException(409, "This entry belongs to an invoice.")
+        db.delete(item)
+        db.commit()
+
+    @api.get("/invoices")
+    def list_invoices(db=Depends(database)):
+        return [books.row(i) for i in db.scalars(select(Invoice).order_by(Invoice.id.desc()).limit(300))]
+
+    @api.post("/invoices", status_code=201)
+    def add_invoice(data: books.InvoiceIn, db=Depends(database)):
+        invoice = books.new_invoice(db, data)
+        db.commit()
+        return books.row(invoice)
+
+    @api.get("/invoices/{invoice_id}")
+    def show_invoice(invoice_id: int, db=Depends(database)):
+        company = get_company(db)
+        return {**books.row(find(db, Invoice, invoice_id)), "from": company.name}
+
+    @api.patch("/invoices/{invoice_id}")
+    def change_invoice(invoice_id: int, data: InvoiceChange, db=Depends(database)):
+        invoice = find(db, Invoice, invoice_id)
+        if invoice.status == "paid" or (data.status == "cancelled" and invoice.paid):
+            raise HTTPException(409, "Money was already received for this invoice.")
+        invoice.status = data.status
+        db.commit()
+        return books.row(invoice)
+
+    @api.post("/invoices/{invoice_id}/payment")
+    def pay_invoice(invoice_id: int, data: PaymentIn, db=Depends(database)):
+        invoice = find(db, Invoice, invoice_id)
+        try:
+            books.receive(db, invoice, data.amount, data.day)
+        except ValueError as e:
+            raise HTTPException(409, str(e))
+        db.commit()
+        return books.row(invoice)
+
+    @api.get("/tickets")
+    def list_tickets(db=Depends(database)):
+        details = {e.ticket_id: e.detail for e in db.scalars(select(Email).where(Email.ticket_id.is_not(None)))}
+        return [{**books.row(t), "detail": details.get(t.id, "")} for t in db.scalars(select(Ticket).order_by(Ticket.id.desc()).limit(300))]
+
+    @api.post("/tickets", status_code=201)
+    def add_ticket(data: TicketIn, db=Depends(database)):
+        ticket = Ticket(**data.model_dump())
+        db.add(ticket)
+        db.commit()
+        return books.row(ticket)
+
+    @api.patch("/tickets/{ticket_id}")
+    def change_ticket(ticket_id: int, data: TicketChange, db=Depends(database)):
+        ticket = find(db, Ticket, ticket_id)
+        ticket.status = data.status
+        if data.status == "answered":
+            ticket.answered_at = now()
+        if data.status == "open":
+            ticket.reply = ""
+        db.commit()
+        return books.row(ticket)
+
+    @api.get("/picture")
+    def show_picture(picture: Picture = Depends(), db=Depends(database)):
+        headers = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; font-src data:"}
+        return Response(draw(picture, get_company(db).name), media_type="image/svg+xml", headers=headers)
+
+    @api.get("/posts")
+    def list_posts(db=Depends(database)):
+        return {"webhook": bool(config.PUBLISH_WEBHOOK), "posts": [books.row(p) for p in db.scalars(select(Post).order_by(Post.id.desc()).limit(200))]}
+
+    @api.post("/posts/{post_id}/publish")
+    def publish(post_id: int, data: PublishIn, db=Depends(database)):
+        post = find(db, Post, post_id)
+        if post.status == "published":
+            raise HTTPException(409, "This post is already published.")
+        if not data.by_hand:
+            if not config.PUBLISH_WEBHOOK:
+                raise HTTPException(409, "Add PUBLISH_WEBHOOK in .env first, or post it by hand.")
+            try:
+                httpx.post(config.PUBLISH_WEBHOOK, timeout=30, json={
+                    "id": post.id, "text": post.text, "picture_base64": data.png, "picture_name": f"post-{post.id}.png" if data.png else "",
+                }).raise_for_status()
+            except httpx.HTTPError as e:
+                raise HTTPException(502, f"Not published. {providers.explain(e)}")
+        post.status, post.published_at = "published", now()
+        db.commit()
+        return books.row(post)
+
+    @api.delete("/posts/{post_id}", status_code=204)
+    def delete_post(post_id: int, db=Depends(database)):
+        db.delete(find(db, Post, post_id))
+        db.commit()
+
+    def public(p):
+        return {"id": p.id, "name": p.name, "kind": p.kind, "url": p.url, "model": p.model, "role": p.role, "active": p.active,
+                "has_key": bool(p.key), "key_works": bool(unlock(p.key)) or not p.key}
+
+    @api.get("/ai")
+    def list_ai(db=Depends(database)):
+        rows = db.scalars(select(AIProvider).order_by(AIProvider.position, AIProvider.id)).all()
+        return {
+            "presets": providers.PRESETS, "providers": [public(p) for p in rows],
+            "from_env": [{"name": p.name, "model": p.model} for p in providers.from_env()],
+        }
+
+    @api.post("/ai/models")
+    def list_models(data: ModelsIn, db=Depends(database)):
+        key = data.key
+        if not key and data.provider_id:
+            saved = find(db, AIProvider, data.provider_id)
+            # A saved key only goes to the address it was saved for.
+            key = unlock(saved.key) if saved.url == data.url else ""
+        try:
+            return {"models": sorted(providers.connect(data.kind, "", data.url, key).models())}
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError, KeyError, TypeError) as e:
+            raise HTTPException(422, providers.explain(e))
+
+    @api.post("/ai", status_code=201)
+    def add_ai(data: ProviderIn, db=Depends(database)):
+        last = db.scalar(select(func.max(AIProvider.position))) or 0
+        item = AIProvider(**data.model_dump(exclude={"key"}), key=lock(data.key.strip()), position=last + 1)
+        db.add(item)
+        db.commit()
+        return public(item)
+
+    @api.put("/ai/{provider_id}")
+    def change_ai(provider_id: int, data: ProviderIn, db=Depends(database)):
+        item = find(db, AIProvider, provider_id)
+        if data.url != item.url and not data.key and item.key:
+            raise HTTPException(422, "Paste the key again when you change the address.")
+        for key, value in data.model_dump(exclude={"key"}).items():
+            setattr(item, key, value)
+        if data.key:
+            item.key = lock(data.key.strip())
+        item.changed_at = now()
+        db.commit()
+        return public(item)
+
+    @api.post("/ai/{provider_id}/first")
+    def first_ai(provider_id: int, db=Depends(database)):
+        item = find(db, AIProvider, provider_id)
+        item.position = (db.scalar(select(func.min(AIProvider.position))) or 0) - 1
+        db.commit()
+        return public(item)
+
+    @api.delete("/ai/{provider_id}", status_code=204)
+    def delete_ai(provider_id: int, db=Depends(database)):
+        db.delete(find(db, AIProvider, provider_id))
+        db.commit()
+
+    @api.post("/ai/{provider_id}/test")
+    def test_ai(provider_id: int, db=Depends(database)):
+        item = find(db, AIProvider, provider_id)
+        started = time.monotonic()
+        try:
+            answer = providers.connect(item.kind, item.name, item.url, unlock(item.key), item.model).complete(
+                'Reply with one JSON object only, like {"approved": true, "score": 9, "feedback": "All good"}.', "Review this sentence: The sky is blue.",
+            )
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError, KeyError, IndexError, TypeError) as e:
+            return {"ok": False, "message": providers.explain(e)}
+        try:
+            Review.model_validate(parse_json(answer))
+        except (ValidationError, ValueError, TypeError):
+            return {"ok": False, "message": "It answers, but not in the form the agents need. Choose a stronger model."}
+        return {"ok": True, "message": f"Works. It answered in {time.monotonic() - started:.1f} seconds."}
+
+    return api

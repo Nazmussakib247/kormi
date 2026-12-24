@@ -248,3 +248,49 @@ a.button { display: inline-flex; align-items: center; min-height: 44px; padding:
   .alone { margin-top: 24px; padding: 24px 20px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
+
+.dot { background: var(--stop); color: #fff; border-radius: 99px; min-width: 22px; padding: 0 6px; font-size: 0.82rem; line-height: 22px; text-align: center; }
+.tabs { display: flex; gap: 6px; overflow-x: auto; margin: 0 -4px 26px; padding: 4px; scrollbar-width: none; }
+.tabs button { flex-shrink: 0; border-color: transparent; }
+.tabs button[aria-selected="true"] { background: var(--ink); color: #fff; }
+.month { background: #fff; border-radius: 14px; padding: 18px 22px; margin-bottom: 26px; font-size: 1.08rem; }
+.month ul { margin: 10px 0 0; padding-left: 22px; }
+.plus { color: var(--go); }
+.minus { color: var(--stop); }
+.empty { margin: 14px 0 30px; }
+.content section > h2 { margin-bottom: 12px; }
+.lines { margin-top: 14px; background: #fff; border-radius: 14px; overflow: hidden; }
+.line { display: grid; grid-template-columns: 1fr auto; gap: 2px 16px; width: 100%; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 13px 20px; text-align: left; font-weight: 400; }
+.line:last-child { border-bottom: 0; }
+button.line:hover { background: #f6f9fc; }
+.line .hint { grid-column: 1 / 3; overflow-wrap: anywhere; }
+.line.still { align-items: center; }
+.side { font-weight: 650; }
+.side .plain { padding: 6px 10px; min-height: 40px; }
+.words { white-space: pre-wrap; overflow-wrap: anywhere; }
+.reply { background: #eef6f1; border-radius: 10px; padding: 12px 14px; }
+.picture { display: block; width: 100%; max-width: 420px; aspect-ratio: 1; border-radius: 10px; margin: 8px 0; }
+.bill { display: grid; grid-template-columns: 1fr 74px 110px; gap: 8px; margin-bottom: 8px; }
+.sum { font-weight: 700; margin-top: 6px; }
+.services { padding-bottom: 0; }
+.services .problem { color: var(--stop); }
+.bill-page { max-width: 760px; margin: 30px auto; background: #fff; padding: 44px 48px; }
+.bill-page > * { margin-bottom: 14px; }
+.bill-page table { width: 100%; margin: 24px 0; }
+.bill-page td:not(:first-child), .bill-page th:not(:first-child) { text-align: right; }
+.sum-row { font-weight: 700; }
+
+@media (max-width: 640px) {
+  header nav button { position: relative; padding: 5px 2px; font-size: 0.8rem; }
+  .dot { position: absolute; top: 0; right: 14%; }
+  .bill-page { margin: 0; padding: 24px 16px; }
+  .line { padding: 12px 14px; }
+  .line.still { grid-template-columns: 1fr; }
+  .line.still .hint, .line.still .side { grid-column: 1; }
+  .line.still .plain { margin-left: -10px; }
+}
+@media print {
+  body { background: #fff; }
+  .no-print { display: none; }
+  .bill-page { margin: 0; padding: 0; }
+}

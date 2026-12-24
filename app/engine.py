@@ -10,12 +10,14 @@ from sqlalchemy import func, select
 
 from app import config, mailer
 from app.agents import AGENTS, CEO, DEPARTMENTS, WORKERS
-from app.code_checks import broken_python, leaked_secret
-from app.db import Email, Lead, Memory, Note, Place, Run, Task, ToolUse, get_company, now
+from app.code_checks import broken_python, leaked_secret, python_blocks
+from app.books import InvoiceIn, at_a_glance, new_invoice
+from app.db import Email, Lead, Memory, Note, Place, Post, Run, Task, Ticket, ToolUse, get_company, now
 from app.llm import LLMError
+from app.picture import Picture
 from app.places import whatsapp_number
 from app.tables import wrong_total
-from app.tools import TOOLS, Context, label, tools_for, use
+from app.tools import Context, about, label, tools_for, use
 
 log = logging.getLogger("kormi.engine")
 
@@ -44,13 +46,16 @@ class Plan(BaseModel):
 
 
 class Action(BaseModel):
-    type: Literal["score_lead", "add_lead", "send_email", "write_message"]
-    lead_id: int | None = Field(default=None, description="The lead, for every type except add_lead")
+    type: Literal["score_lead", "add_lead", "send_email", "write_message", "reply_ticket", "make_invoice", "publish_post"]
+    lead_id: int | None = Field(default=None, description="The lead, for score_lead, send_email and write_message")
+    ticket_id: int | None = Field(default=None, description="reply_ticket only")
     place_id: str = Field(default="", max_length=40, description="add_lead only: place_id from find_businesses")
     score: int | None = Field(default=None, ge=0, le=100, description="score_lead and add_lead")
     reason: str = Field(default="", description="score_lead and add_lead")
     subject: str = Field(default="", max_length=300, description="send_email only")
-    body: str = Field(default="", description="send_email and write_message, plain text. write_message is a short WhatsApp text the owner sends")
+    body: str = Field(default="", description="Plain text for send_email, write_message (a short WhatsApp text the owner sends), reply_ticket and publish_post")
+    picture: Picture | None = Field(default=None, description="publish_post only, a square picture with a few words")
+    invoice: InvoiceIn | None = Field(default=None, description="make_invoice only. The app works out the total")
 
 
 class Work(BaseModel):
@@ -129,7 +134,8 @@ class Engine:
         run.calls += 1
         run.activity = activity
         db.commit()
-        answer = self.llm.ask(role, system, prompt, shape, check)
+        llm = self.llm.for_run(run) if hasattr(self.llm, "for_run") else self.llm
+        answer = llm.ask(role, system, prompt, shape, check)
         # The owner may have pressed Stop while the model was thinking.
         db.refresh(run)
         if run.status == "stopped":
@@ -143,7 +149,7 @@ class Engine:
         figures = AGENTS[task.agent].must_calculate
         names = tools_for(agent, role == "reviewer")
         system += "\n\nYou choose your own steps. Each time, either use one tool or finish.\nYour tools:\n"
-        system += "\n".join(f"- {name}: {TOOLS[name].about}" for name in names)
+        system += "\n".join(f"- {name}: {about(name, agent)}" for name in names)
         if figures:
             system += "\nUse the calculator for every total. Never work out figures in your head."
 
@@ -170,7 +176,12 @@ class Engine:
                 document = step.final.document if role == "worker" else task.output["document"]
                 if figures and not calculated and not last and re.search(r"\d", document):
                     return "use the calculator to check the figures before you finish"
-                return check(step.final) if check else None
+                problem = check(step.final) if check else None
+                if problem:
+                    return problem
+                tried = any(u.tool == "run_code" for u in uses)
+                if role == "worker" and agent.key == "software_engineer" and not tried and not last and any("def " in b for b in python_blocks(document)):
+                    return "try your functions with run_code before you finish"
 
             text = prompt
             if uses:
@@ -222,7 +233,7 @@ class Engine:
             f"You are the CEO of a small IT company. {AGENTS[CEO].job}\n{HOUSE_RULES}\n\nYour team:\n{team}"
         )
         prompt = (
-            f"{self.background(db, run)}\nLeads in the list: {leads}\n\n"
+            f"{self.background(db, run)}\nLeads in the list: {leads}\n{at_a_glance(db)}\n\n"
             f"Split this goal into 1 to {config.MAX_TASKS} tasks. Use only the agents the goal needs. "
             "Tasks are numbered from 1 in the order you write them, and depends_on may only name earlier numbers. "
             "Sales can only write to leads that are in the list and accepted by the owner. "
@@ -303,7 +314,7 @@ class Engine:
             db, run, task, agent, "worker", f"{agent.name} {verb}: {task.title}"[:200], system, "\n\n".join(parts),
             WorkStep, lambda w: self.check_work(db, agent, w),
         )
-        task.output = result.model_dump()
+        task.output = result.model_dump(mode="json")
         task.version += 1
         task.status = "in_review"
         self.note(db, task, agent.key, "submitted", result.summary)
@@ -313,10 +324,15 @@ class Engine:
         problem = wrong_total(work.document) or broken_python(work.document) or leaked_secret(work.document)
         if problem:
             return problem
-        emailed, added, messaged = set(), set(), set()
+        emailed, added, messaged, replied = set(), set(), set(), set()
         for action in work.actions:
             if action.type not in agent.actions:
                 return f"{agent.name} may not use the action {action.type}"
+            if action.type in ("reply_ticket", "make_invoice", "publish_post"):
+                problem = self.check_office_action(db, action, replied)
+                if problem:
+                    return problem
+                continue
             if action.type in ("score_lead", "add_lead") and (action.score is None or not action.reason.strip()):
                 return f"{action.type} needs a score and a reason"
             if action.type == "add_lead":
@@ -362,6 +378,25 @@ class Engine:
         if len(added) > MAX_NEW_LEADS_PER_TASK:
             return f"at most {MAX_NEW_LEADS_PER_TASK} new leads are allowed in one task"
 
+    def check_office_action(self, db, action, replied):
+        found = PLACEHOLDER.search(action.body)
+        if found:
+            return f"the text for {action.type} still has the placeholder {found.group()!r}"
+        if action.type == "make_invoice":
+            return "" if action.invoice else "make_invoice needs the invoice"
+        if action.type == "publish_post":
+            return "" if action.picture or len(action.body.strip()) >= 20 else "publish_post needs a text of at least 20 characters, a picture or both"
+        ticket = db.get(Ticket, action.ticket_id) if action.ticket_id is not None else None
+        if ticket is None:
+            return f"there is no ticket with id {action.ticket_id}"
+        if ticket.status != "open":
+            return f"ticket {ticket.id} is not open any more"
+        if ticket.id in replied:
+            return f"ticket {ticket.id} has two replies, but only one is allowed"
+        if len(action.body.strip()) < 20:
+            return f"the reply to ticket {ticket.id} is too short"
+        replied.add(ticket.id)
+
     def review(self, db, run, task):
         author, reviewer = AGENTS[task.agent], AGENTS[task.reviewer]
         checks = "\n".join(f"- {c}" for c in author.checks)
@@ -380,6 +415,9 @@ class Engine:
                     {"place_id": p.id, "name": p.name, "kind": p.kind, "phone": p.phone, "website_on_map": p.website, "address": p.address}
                     for p in places
                 ], ensure_ascii=False))
+            tickets = db.scalars(select(Ticket).where(Ticket.id.in_([a["ticket_id"] for a in task.output["actions"] if a.get("ticket_id")]))).all()
+            if tickets:
+                parts.append("The tickets that get a reply:\n" + json.dumps([{"id": t.id, "person": t.person, "message": t.message[:3000]} for t in tickets], ensure_ascii=False))
             parts.append(f"Records of the leads in this work:\n{self.lead_records(db, task.output['actions'])}")
         used = db.scalars(select(ToolUse).where(ToolUse.task_id == task.id, ToolUse.role == "worker", ToolUse.version == task.version)).all()
         if used:
@@ -406,9 +444,10 @@ class Engine:
             return
 
         self.note(db, task, reviewer.key, "approved", review.feedback, review.score)
-        emails = [a for a in task.output["actions"] if a["type"] == "send_email"]
-        if emails and not get_company(db).auto_send:
-            count = "1 email is" if len(emails) == 1 else f"{len(emails)} emails are"
+        going_out = [a["type"] for a in task.output["actions"] if a["type"] in ("send_email", "reply_ticket")]
+        if going_out and not get_company(db).auto_send:
+            word = "email" if "send_email" in going_out else "reply"
+            count = f"1 {word} is" if len(going_out) == 1 else f"{len(going_out)} {'emails' if word == 'email' else 'replies'} are"
             self.ask_owner(db, task, f"{count} approved by {reviewer.name} and ready to send.")
         else:
             self.approve(db, task)
@@ -429,6 +468,15 @@ class Engine:
                 if place and not db.scalar(select(Lead.id).where(Lead.place_id == place.id)):
                     db.add(lead_from_place(place, "found", action["score"], action["reason"]))
                 continue
+            if action["type"] == "make_invoice":
+                new_invoice(db, InvoiceIn.model_validate(action["invoice"]), task_id=task.id)
+                continue
+            if action["type"] == "publish_post":
+                db.add(Post(task_id=task.id, author=task.agent, text=action["body"].strip(), picture=action["picture"]))
+                continue
+            if action["type"] == "reply_ticket":
+                self.answer(db, task, db.get(Ticket, action["ticket_id"]), action["body"].strip())
+                continue
             lead = db.get(Lead, action["lead_id"])
             if lead is None:
                 continue
@@ -445,6 +493,13 @@ class Engine:
                 if db.get(Run, task.run_id).demo:
                     email.status, email.detail = "not_sent", "Demo runs never send email."
                 db.add(email)
+
+    def answer(self, db, task, ticket, body):
+        if ticket is None or ticket.status != "open":
+            return
+        ticket.reply, ticket.status = body, "ready"
+        if ticket.email and not db.get(Run, task.run_id).demo:
+            db.add(Email(task_id=task.id, ticket_id=ticket.id, to_address=ticket.email, subject=f"Your question to {get_company(db).name}"[:300], body=body))
 
     def report(self, db, run, tasks):
         results = "\n\n".join(
@@ -548,7 +603,8 @@ def send_queued_emails(sessions, send=mailer.send):
             sent_today = db.scalar(
                 select(func.count()).select_from(Email).where(Email.status == "sent", Email.created_at > since)
             )
-            blocked = why_not_email(lead) if lead else "the lead was deleted"
+            ticket = db.get(Ticket, email.ticket_id) if email.ticket_id else None
+            blocked = "" if ticket else why_not_email(lead) if lead else "the lead was deleted"
             if blocked:
                 email.status, email.detail = "not_sent", f"Not sent: {blocked}."
             elif not mailer.ready() and send is mailer.send:
@@ -561,7 +617,10 @@ def send_queued_emails(sessions, send=mailer.send):
                 try:
                     send(email.to_address, email.subject, email.body, get_company(db).name)
                     email.status = "sent"
-                    lead.status, lead.emailed_at = "contacted", now()
+                    if ticket:
+                        ticket.status, ticket.answered_at = "answered", now()
+                    else:
+                        lead.status, lead.emailed_at = "contacted", now()
                 except Exception as e:
                     log.warning("Email %s failed: %s", email.id, e)
                     email.status, email.detail = "failed", f"The mail server refused it ({type(e).__name__})."

@@ -1,12 +1,16 @@
 import json
 import logging
 import re
+import threading
 import time
 
 import httpx
 from pydantic import ValidationError
+from sqlalchemy import select
 
-from app import config
+from app import config, providers
+from app.db import AIProvider
+from app.keys import unlock
 
 log = logging.getLogger("kormi.llm")
 
@@ -21,85 +25,71 @@ class LLMError(Exception):
 
 def parse_json(text):
     text = re.sub(r"^\s*```(?:json)?|```\s*$", "", text or "").strip()
-    return json.loads(text)
-
-
-class Gemini:
-    name = "gemini"
-
-    def __init__(self, client):
-        self.client = client
-
-    def complete(self, system, prompt):
-        response = self.client.post(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{config.GEMINI_MODEL}:generateContent",
-            headers={"x-goog-api-key": config.GEMINI_API_KEY},
-            json={
-                "systemInstruction": {"parts": [{"text": system}]},
-                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                "generationConfig": {"responseMimeType": "application/json", "temperature": 0.4},
-            },
-        )
-        response.raise_for_status()
-        parts = response.json()["candidates"][0]["content"]["parts"]
-        return "".join(p.get("text", "") for p in parts if not p.get("thought"))
-
-
-class Groq:
-    name = "groq"
-
-    def __init__(self, client):
-        self.client = client
-
-    def complete(self, system, prompt):
-        response = self.client.post(
-            "https://api.groq.com/openai/v1/chat/completions",
-            headers={"Authorization": f"Bearer {config.GROQ_API_KEY}"},
-            json={
-                "model": config.GROQ_MODEL,
-                "temperature": 0.4,
-                "response_format": {"type": "json_object"},
-                "messages": [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": prompt},
-                ],
-            },
-        )
-        response.raise_for_status()
-        return response.json()["choices"][0]["message"]["content"]
+    try:
+        return json.loads(text)
+    except ValueError:
+        # Some models write a sentence before or after the JSON.
+        start, end = text.find("{"), text.rfind("}")
+        if start < 0 or end < start:
+            raise
+        return json.loads(text[start:end + 1])
 
 
 class LLM:
     """Asks a model for JSON in a given shape.
 
-    When two providers are set up, workers use the first and reviewers use the
-    second, so the work is not marked by the model that wrote it.
+    When more than one provider is set up, workers and reviewers use different
+    ones, so the work is not marked by the model that wrote it.
     """
 
     demo = False
 
-    def __init__(self, providers=None, pause=None, sleep=time.sleep):
-        client = httpx.Client(timeout=config.LLM_TIMEOUT)
-        if providers is None:
-            providers = []
-            if config.GEMINI_API_KEY:
-                providers.append(Gemini(client))
-            if config.GROQ_API_KEY:
-                providers.append(Groq(client))
-        self.providers = providers
+    def __init__(self, fixed=None, pause=None, sleep=time.sleep, sessions=None):
+        self.fixed = fixed
+        self.sessions = sessions
         self.pause = config.LLM_PAUSE if pause is None else pause
         self.sleep = sleep
         self.last_call = 0.0
+        self.waiting = threading.Lock()
+        self.saved, self.saved_version = [], None
+
+    @property
+    def providers(self):
+        return [p for p, _ in self.roles()]
+
+    def roles(self):
+        """Every usable provider with its role, in the owner's order. Those from .env come last."""
+        if self.fixed is not None:
+            return [(p, "both") for p in self.fixed]
+        if self.sessions:
+            with self.sessions() as db:
+                rows = db.scalars(select(AIProvider).where(AIProvider.active).order_by(AIProvider.position, AIProvider.id)).all()
+            version = [(r.id, r.changed_at) for r in rows]
+            if version != self.saved_version:
+                self.saved = [
+                    (providers.connect(r.kind, r.name, r.url, unlock(r.key), r.model), r.role)
+                    for r in rows if unlock(r.key) or not r.key
+                ]
+                self.saved_version = version
+        if not hasattr(self, "env"):
+            self.env = [(p, "both") for p in providers.from_env()]
+        return self.saved + self.env
+
+    def order(self, role):
+        found = self.roles()
+        chosen = [p for p, r in found if r == role]
+        shared = [p for p, r in found if r == "both"]
+        rest = [p for p, r in found if r not in (role, "both")]
+        if role == "reviewer":
+            shared.reverse()
+        return chosen + shared + rest
 
     def ask(self, role, system, prompt, shape, check=None):
-        order = list(self.providers)
-        if role == "reviewer":
-            order.reverse()
         schema = json.dumps(shape.model_json_schema(), ensure_ascii=False)
         system = f"{system}\n\nReply with one JSON object only, matching this schema:\n{schema}"
 
         last, temporary = "no AI provider is set up", True
-        for provider in order:
+        for provider in self.order(role):
             extra = ""
             for attempt in range(3):
                 try:
@@ -111,23 +101,39 @@ class LLM:
                     return result
                 except httpx.HTTPStatusError as e:
                     code = e.response.status_code
-                    last, temporary = f"{provider.name} answered with HTTP {code}", True
-                    log.warning(last)
+                    last, temporary = f"{provider.name}: {providers.explain(e)}", True
+                    log.warning("%s answered with HTTP %s", provider.name, code)
                     if code != 429 and code < 500:
                         break
                     self.sleep(5 * (attempt + 1))
-                except httpx.HTTPError as e:
-                    last, temporary = f"{provider.name} could not be reached ({type(e).__name__})", True
-                    log.warning(last)
+                except (httpx.HTTPError, httpx.InvalidURL) as e:
+                    last, temporary = f"{provider.name}: {providers.explain(e)}", True
+                    log.warning("%s failed: %s", provider.name, type(e).__name__)
                     self.sleep(3 * (attempt + 1))
                 except (ValidationError, ValueError, KeyError, IndexError, TypeError) as e:
                     last, temporary = f"{provider.name} gave an answer that could not be used: {str(e)[:300]}", False
-                    log.warning(last)
+                    log.warning("%s gave an unusable answer", provider.name)
                     extra = f"\n\nYour previous answer was rejected: {str(e)[:600]}\nFix that and answer again."
         raise LLMError(last, temporary)
 
     def wait(self):
-        left = self.pause - (time.monotonic() - self.last_call)
-        if left > 0:
-            self.sleep(left)
-        self.last_call = time.monotonic()
+        with self.waiting:
+            left = self.pause - (time.monotonic() - self.last_call)
+            if left > 0:
+                self.sleep(left)
+            self.last_call = time.monotonic()
+
+
+class Brain:
+    """The real models when there are any, and the canned demo answers when there are none."""
+
+    def __init__(self, real, demo):
+        self.real, self.canned = real, demo
+
+    @property
+    def demo(self):
+        return not self.real.providers
+
+    def for_run(self, run):
+        # A goal that started as a demo ends as one, so canned and real work never mix.
+        return self.canned if run.demo else self.real

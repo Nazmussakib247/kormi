@@ -15,12 +15,12 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import config, mailer, places
+from app import config, mailer, office_api, places
 from app.agents import AGENTS, DEPARTMENTS
-from app.db import Email, ExamResult, Lead, Memory, Note, Place, Run, Task, ToolUse, get_company, make_session_factory, now
+from app.db import Email, ExamResult, Lead, Memory, Note, Place, Run, Task, Ticket, ToolUse, get_company, make_session_factory, now
 from app.demo import DemoLLM
 from app.engine import Engine, Worker, lead_from_place, owner_decision
-from app.llm import LLM
+from app.llm import LLM, Brain
 
 logging.basicConfig(level=logging.INFO)
 STATIC = Path(__file__).parent / "static"
@@ -87,7 +87,8 @@ class ContactIn(BaseModel):
     person: str = Field(min_length=1, max_length=120)
     company: str = Field(default="", max_length=160)
     email: EmailStr
-    message: str = Field(min_length=5, max_length=2000)
+    message: str = Field(min_length=5, max_length=5000)
+    topic: Literal["new", "help"] = "new"
     website: str = ""  # hidden field, only bots fill it in
 
 
@@ -105,9 +106,7 @@ def create_app(sessions=None, llm=None, start_worker=True):
         raise RuntimeError("Set OWNER_PASSWORD in .env before starting. See .env.example.")
     sessions = sessions or make_session_factory()
     if llm is None:
-        llm = LLM()
-        if not llm.providers:
-            llm = DemoLLM()
+        llm = Brain(LLM(sessions=sessions), DemoLLM())
     engine = Engine(sessions, llm)
     worker = Worker(sessions, engine)
 
@@ -157,6 +156,7 @@ def create_app(sessions=None, llm=None, start_worker=True):
             "app": config.APP_NAME,
             "demo": llm.demo,
             "email_ready": mailer.ready(),
+            "open_tickets": db.scalar(select(func.count()).select_from(Ticket).where(Ticket.status.in_(("open", "ready")))),
             "company": row(company),
             "agents": [{"key": a.key, "name": a.name, "job": a.job, "reviewer": a.reviewer} for a in AGENTS.values()],
             "departments": [{"key": d.key, "name": d.name, "agents": [a.key for a in d.agents], "people": d.people} for d in DEPARTMENTS],
@@ -275,6 +275,10 @@ def create_app(sessions=None, llm=None, start_worker=True):
     def contact(data: ContactIn, db=Depends(database)):
         if data.website:
             return {"ok": True}
+        if data.topic == "help":
+            db.add(Ticket(person=data.person, company=data.company, email=data.email, message=data.message))
+            db.commit()
+            return {"ok": True}
         lead = find_lead(db, data.email)
         if lead:
             lead.notes = f"{data.message}\n\n{lead.notes}"[:4000]
@@ -326,6 +330,8 @@ def create_app(sessions=None, llm=None, start_worker=True):
                        "whatsapp": places.whatsapp_number(l.phone), "do_not_contact": l.do_not_contact}
                 for l in leads
             },
+            "tickets": {t.id: {"person": t.person, "message": t.message[:600]} for t in db.scalars(select(Ticket).where(Ticket.id.in_(
+                [a["ticket_id"] for t in tasks if t.output for a in t.output["actions"] if a.get("ticket_id")])))},
             "places": {p.id: p.name for p in db.scalars(select(Place).where(Place.id.in_(
                 [a["place_id"] for t in tasks if t.output for a in t.output["actions"] if a.get("place_id")])))},
         }
@@ -360,6 +366,14 @@ def create_app(sessions=None, llm=None, start_worker=True):
         worker.wake.set()
         return {"ok": True}
 
+    app.include_router(office_api.build(database, sessions, llm), prefix="/api", dependencies=signed_in)
+
+    @app.get("/invoice/{invoice_id}")
+    def invoice_page(request: Request, invoice_id: int):
+        if not request.session.get("owner"):
+            return RedirectResponse("/login")
+        return FileResponse(STATIC / "invoice.html")
+
     @app.get("/health")
     def health():
         return {"ok": True}
@@ -383,7 +397,7 @@ def create_app(sessions=None, llm=None, start_worker=True):
     @app.middleware("http")
     async def headers(request, call_next):
         response = await call_next(request)
-        response.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'"
+        response.headers.setdefault("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'")
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "same-origin"
         return response

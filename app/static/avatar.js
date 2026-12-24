@@ -45,6 +45,8 @@ function face(key, department) {
 const ICONS = {
   office: "M4 21V5l8-3 8 3v16M2 21h20M9 21v-4h6v4M8 8h2M14 8h2M8 12h2M14 12h2",
   leads: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-5 3-7 7-7s7 2 7 7M17 4a4 4 0 0 1 0 7M18 14c3 .6 4 3 4 7",
+  support: "M4 12a8 8 0 0 1 16 0M3 12h3v6H4a1 1 0 0 1-1-1zM18 12h3v5a1 1 0 0 1-1 1h-2zM20 18c0 2-2 3-5 3",
+  records: "M5 3h11l3 3v15H5zM9 9h6M9 13h6M9 17h4",
   company: "M4 6h10M18 6h2M4 12h2M10 12h10M4 18h8M16 18h4M16 4v4M8 10v4M14 16v4",
 };
 

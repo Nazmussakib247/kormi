@@ -13,6 +13,9 @@ class Agent:
     sees_leads: bool = False
     must_calculate: bool = False
     uses_map: bool = False
+    # Which of the company's records the agent may read. Only "salaries" shows pay.
+    records: tuple = ()
+    runs_code: bool = False
 
 
 @dataclass(frozen=True)
@@ -63,11 +66,11 @@ DEPARTMENTS = [
         "finance", "Finance and accounts",
         ("The arithmetic is right: recalculate every total", "Every assumption is listed"),
         (
-            Agent("finance_manager", "Finance manager", "Prepare budgets, cost estimates, pricing models and financial reports.", "cfo"),
-            Agent("accountant", "Accountant", "Prepare journal entries, invoice drafts, expense records and reconciliations.", "internal_auditor"),
+            Agent("finance_manager", "Finance manager", "Prepare budgets, cost estimates, pricing models and financial reports.", "cfo", actions=("make_invoice",)),
+            Agent("accountant", "Accountant", "Make invoices, and check and explain the money book: entries, expenses, receipts and reconciliations.", "internal_auditor", actions=("make_invoice",)),
             Agent("tax_officer", "Tax and VAT officer", "Prepare tax and VAT working papers and a list of papers to file.", "compliance_officer",
                   ("Every tax rate is marked as needing a check with the tax office or an adviser",)),
-            Agent("cashier", "Cashier", "Keep the cash book: record receipts and payments and work out the closing balance.", "accountant"),
+            Agent("cashier", "Cashier", "Check the cash book: receipts, payments and the closing balance.", "accountant"),
         ),
         must_calculate=True,
     ),
@@ -108,11 +111,12 @@ DEPARTMENTS = [
         (
             Agent("marketing_manager", "Marketing manager", "Plan campaigns, channels, calendar and budget split.", "cmo"),
             Agent("brand_manager", "Brand manager", "Define brand voice, message and style rules.", "marketing_manager"),
-            Agent("digital_marketer", "Digital marketer", "Plan search, social and email campaigns, keywords and ad text.", "marketing_manager"),
+            Agent("digital_marketer", "Digital marketer", "Plan search, social and email campaigns, keywords and ad text.", "marketing_manager", actions=("publish_post",)),
             Agent("content_writer", "Content writer", "Write social posts, blog posts, landing page and website text.", "brand_manager",
-                  ("Ends with one clear next step for the reader",)),
-            Agent("graphic_designer", "Graphic designer", "Write design briefs: layout, colours, type and the exact text for each picture.", "brand_manager",
-                  ("A person or image tool could make the picture from this brief alone",)),
+                  ("Ends with one clear next step for the reader",), ("publish_post",)),
+            Agent("graphic_designer", "Graphic designer", "Make square social media pictures with a short text, and write design briefs for anything bigger.", "brand_manager",
+                  ("The text on the picture is short and has no mistakes", "A person or image tool could make the picture from this brief alone"),
+                  ("publish_post",)),
         ),
         sees_leads=True,
     ),
@@ -121,9 +125,9 @@ DEPARTMENTS = [
         ("Answers the customer's actual question", "Promises nothing the company facts do not support", "Kind and easy to follow"),
         (
             Agent("support_manager", "Support manager", "Set support rules, answer times and escalation steps, and find repeated complaints.", "coo"),
-            Agent("call_center_agent", "Call center agent", "Write call scripts and replies to customer questions and complaints.", "support_manager"),
-            Agent("technical_support", "Technical support", "Write step by step fixes and help articles for technical problems.", "support_manager",
-                  ("Steps are in order and safe to follow",)),
+            Agent("call_center_agent", "Call center agent", "Answer support tickets, and write call scripts and replies to questions and complaints.", "support_manager", actions=("reply_ticket",)),
+            Agent("technical_support", "Technical support", "Answer tickets about technical problems, and write step by step fixes and help articles.", "support_manager",
+                  ("Steps are in order and safe to follow",), ("reply_ticket",)),
         ),
         sees_leads=True,
     ),
@@ -167,7 +171,7 @@ DEPARTMENTS = [
         (
             Agent("it_manager", "IT manager", "Plan IT systems, access, licences and service levels.", "cto"),
             Agent("software_engineer", "Software engineer", "Design solutions and write code or technical specifications.", "qa_manager",
-                  ("Code is complete and handles bad input", "User input is handled safely")),
+                  ("Code is complete and handles bad input", "User input is handled safely", "Says what was really run and what was not")),
             Agent("system_admin", "System and network admin", "Plan hosting, deployment, networks, backups and monitoring.", "it_manager",
                   ("Includes a way to roll back",)),
             Agent("security_specialist", "Cybersecurity specialist", "Review systems for weaknesses and write fixes and security policies.", "it_manager",
@@ -210,6 +214,55 @@ DEPARTMENTS = [
 ]
 
 
+# What each agent may read in the company's records.
+RECORDS = {
+    "coo": ("projects", "tickets", "things"),
+    "cfo": ("money", "invoices", "salaries", "things"),
+    "cto": ("projects", "things", "tickets"),
+    "chro": ("salaries",),
+    "cmo": ("projects",),
+    "hr_manager": ("salaries",),
+    "recruiter": ("staff",),
+    "payroll_officer": ("salaries",),
+    "training_officer": ("staff",),
+    "admin_officer": ("staff",),
+    "finance_manager": ("money", "invoices", "salaries", "things", "projects"),
+    "accountant": ("money", "invoices", "salaries"),
+    "tax_officer": ("money", "invoices"),
+    "cashier": ("money", "invoices"),
+    "audit_manager": ("money", "invoices", "salaries", "things"),
+    "internal_auditor": ("money", "invoices", "salaries", "things"),
+    "sales_manager": ("invoices", "projects"),
+    "key_account_manager": ("invoices", "projects", "tickets"),
+    "support_manager": ("tickets", "projects"),
+    "call_center_agent": ("tickets", "projects"),
+    "technical_support": ("tickets", "projects", "things"),
+    "operations_manager": ("projects", "tickets", "staff"),
+    "project_manager": ("projects", "tickets", "staff"),
+    "production_manager": ("projects", "staff", "things"),
+    "supervisor": ("projects", "staff", "things"),
+    "qa_manager": ("projects", "tickets"),
+    "qc_inspector": ("projects", "tickets"),
+    "procurement_manager": ("things", "money"),
+    "purchase_officer": ("things",),
+    "warehouse_manager": ("things",),
+    "logistics_officer": ("things", "projects"),
+    "it_manager": ("things", "staff", "projects"),
+    "software_engineer": ("projects", "tickets"),
+    "system_admin": ("things", "projects"),
+    "security_specialist": ("things",),
+    "data_analyst": ("money", "invoices", "projects", "tickets", "things"),
+    "it_support": ("things", "tickets"),
+    "product_manager": ("tickets", "projects"),
+    "researcher": ("tickets",),
+    "product_designer": ("tickets", "projects"),
+    "company_secretary": ("staff",),
+    "compliance_officer": ("tickets", "money", "invoices"),
+    "maintenance_engineer": ("things",),
+}
+RUN_CODE = {"software_engineer", "qa_manager", "qc_inspector", "data_analyst"}
+
+
 def build():
     agents = {}
     for d in DEPARTMENTS:
@@ -217,6 +270,7 @@ def build():
             agents[a.key] = Agent(
                 a.key, a.name, a.job, a.reviewer, a.checks + d.checks, a.actions, d.name,
                 a.sees_leads or d.sees_leads, a.must_calculate or d.must_calculate, a.uses_map,
+                RECORDS.get(a.key, ()), a.key in RUN_CODE,
             )
     return agents
 

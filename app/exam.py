@@ -110,9 +110,9 @@ def main(arguments=None, llm=None, sessions=None):
     with sessions() as db:
         done = {r.agent for r in db.scalars(select(ExamResult))}
     if not options.show:
-        llm = llm or LLM()
+        llm = llm or LLM(sessions=sessions)
         if not llm.providers:
-            print("Add GEMINI_API_KEY or GROQ_API_KEY to .env first. The exam needs a real model.")
+            print("Add an AI service on the Company page or a key in .env first. The exam needs a real model.")
             return 1
         waiting = [options.agent] if options.agent else [k for k in AGENTS if options.again or k not in done]
         for position, key in enumerate(waiting, 1):

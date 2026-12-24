@@ -7,7 +7,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import or_, select
 
-from app import places
+from app import books, places, sandbox
 from app.agents import AGENTS
 from app.db import Lead, Memory, Run, Task, now
 
@@ -102,6 +102,20 @@ class ListLeadsIn(BaseModel):
 
 class ReadLeadIn(BaseModel):
     id: int
+
+
+class BookSummaryIn(BaseModel):
+    month: str = Field(default="", pattern=r"^(\d{4}-(0[1-9]|1[0-2]))?$")
+
+
+class ReadRecordsIn(BaseModel):
+    table: str
+    query: str = Field(default="", max_length=100)
+    page: int = Field(default=1, ge=1, le=100)
+
+
+class RunCodeIn(BaseModel):
+    code: str = Field(min_length=1, max_length=20000)
 
 
 class FindBusinessesIn(BaseModel):
@@ -203,6 +217,23 @@ def find_businesses(ctx, data):
     }, ensure_ascii=False)
 
 
+def book_summary(ctx, data):
+    return json.dumps(books.summary(ctx.db, data.month), ensure_ascii=False)
+
+
+def read_records(ctx, data):
+    if data.table not in ctx.agent.records:
+        raise ToolError(f"you may read these tables: {', '.join(ctx.agent.records)}")
+    return books.search(ctx.db, data.table, data.query, data.page)
+
+
+def run_code(ctx, data):
+    result, ok = sandbox.run(data.code)
+    if not ok:
+        raise ToolError(result)
+    return result
+
+
 def label(key):
     return "the owner" if key == "owner" else AGENTS[key].name if key in AGENTS else key
 
@@ -221,6 +252,13 @@ TOOLS = {t.name: t for t in [
     Tool(find_businesses, FindBusinessesIn,
          'Finds real businesses on OpenStreetMap. Arguments: {"kind": "dentist", "place": "Khulna", "page": 1}. '
          f'Kinds: {", ".join(places.KINDS)}'),
+    Tool(book_summary, BookSummaryIn,
+         'Adds up one month: money in and out, spending by category, missing receipts, unpaid invoices, salaries, renewals and low stock. '
+         'Arguments: {"month": "2026-12"}. Leave month empty for this month'),
+    Tool(read_records, ReadRecordsIn, 'Reads the company\'s own records, newest first. Arguments: {"table": "...", "query": "", "page": 1}'),
+    Tool(run_code, RunCodeIn,
+         'Runs plain Python and gives back what it prints. Arguments: {"code": "..."}. It has no files, network or installed packages, '
+         'so test functions with assert and print'),
     Tool(remember, RememberIn, 'Saves a short lesson that will help with later goals. Arguments: {"text": "..."}'),
 ]}
 
@@ -229,6 +267,12 @@ def tools_for(agent, reviewing):
     names = ["calculator", "search_memory", "read_task"]
     if agent.sees_leads:
         names += ["list_leads", "read_lead"]
+    if "money" in agent.records:
+        names.append("book_summary")
+    if agent.records:
+        names.append("read_records")
+    if agent.runs_code:
+        names.append("run_code")
     if agent.uses_map:
         names.append("find_businesses")
     if not reviewing:
@@ -239,6 +283,11 @@ def tools_for(agent, reviewing):
 class Context:
     def __init__(self, db, run, task, agent):
         self.db, self.run, self.task, self.agent = db, run, task, agent
+
+
+def about(name, agent):
+    extra = f". Your tables: {', '.join(agent.records)}" if name == "read_records" else ""
+    return TOOLS[name].about + extra
 
 
 def use(ctx, name, arguments):

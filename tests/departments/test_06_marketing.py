@@ -46,7 +46,7 @@ def test_other_ways_to_write_a_picture_size_are_accepted():
 
 def test_marketing_sees_leads_but_cannot_write_to_them():
     for key in CASES:
-        assert "list_leads" in tools_for(AGENTS[key], False) and AGENTS[key].actions == ()
+        assert "list_leads" in tools_for(AGENTS[key], False) and set(AGENTS[key].actions) <= {"publish_post"}
 
 
 def test_budget_that_does_not_add_up_is_stopped():

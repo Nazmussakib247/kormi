@@ -57,13 +57,15 @@ def test_whole_department_is_covered():
 
 
 @pytest.mark.parametrize("block, fine", [
-    ("```Python\ndef split_total(total, people):\n    return []\n```", True),
-    ("```py\nfrom math import floor\n\ndef split_total(total: int, people: int) -> list[int]:\n    return []\n```", True),
-    ("1. Code:\n\n   ```python\n   def split_total(total, people):\n       return []\n   ```", True),
+    ("```Python\ndef split_total(total, people):\n    assert people > 0\n    a, b = divmod(total, people)\n    return [a + 1] * b + [a] * (people - b)\n```", True),
+    ("```py\nfrom math import floor\n\ndef split_total(total: int, people: int) -> list[int]:\n    if people < 1:\n        raise ValueError('people')\n    a = floor(total / people)\n    b = total - a * people\n    return [a + 1] * b + [a] * (people - b)\n```", True),
+    ("1. Code:\n\n   ```python\n   def split_total(total, people):\n       assert people > 0\n       a, b = divmod(total, people)\n       return [a + 1] * b + [a] * (people - b)\n   ```", True),
+    ("```python\ndef split_total(total, people):\n    return [total // people] * people\n```", False),
+    ("```python\ndef split_total(total, people):\n    if people < 1:\n        return []\n    a, b = divmod(total, people)\n    return [a + 1] * b + [a] * (people - b)\n```", False),
     ("```python\ndef other(total, people):\n    return []\n```", False),
 ])
 def test_code_is_found_however_it_is_written(block, fine):
-    assert examine(FakeLLM(work(block + "\nThat is all of the code."), GOOD), "software_engineer").passed is fine
+    assert examine(FakeLLM(use("run_code", code="print(1)"), work(block + "\nThat is all of the code."), GOOD), "software_engineer").passed is fine
 
 
 def test_broken_python_is_sent_back_in_normal_work_too():
@@ -92,7 +94,7 @@ def test_code_examples_that_only_read_a_key_are_fine():
 
 def test_engineer_reads_the_scope_and_qa_reviews():
     with office() as sessions:
-        db, run, _, llm = run_goal(sessions, plan(("project_manager", []), ("software_engineer", [1])), work("The site has a price list."), GOOD, work(CODE), GOOD, REPORT)
+        db, run, _, llm = run_goal(sessions, plan(("project_manager", []), ("software_engineer", [1])), work("The site has a price list."), GOOD, use("run_code", code="print(1)"), work(CODE), GOOD, REPORT)
         assert run.status == "done", run.error
-        assert "The site has a price list." in llm.asked[3][2] and "You are the QA manager agent" in llm.asked[4][1]
+        assert "The site has a price list." in llm.asked[3][2] and "You are the QA manager agent" in llm.asked[5][1]
         db.close()

@@ -23,6 +23,9 @@ Emails wait for the owner by default. The Company page has a switch that lets th
 | read_task | Reads an approved result from the same goal | Everyone |
 | find_businesses | Finds real businesses on OpenStreetMap by kind and town | Lead generation and the territory manager |
 | list_leads | Searches the lead list | Sales, marketing, customer service and the CMO |
+| book_summary | Adds up a month: income, spending, missing receipts, unpaid invoices, renewals, low stock | Finance, audit, the CFO, procurement, compliance and the data analyst |
+| read_records | Reads the company's records | Each agent only its own tables. Pay is only open to HR managers, finance and audit |
+| run_code | Runs Python in a sandbox without files, network or other programs | Software engineer, QA and the data analyst |
 | read_lead | Reads one lead with the whole message | The same people |
 | remember | Saves a short lesson | The agent doing the work |
 
@@ -61,9 +64,21 @@ cp .env.example .env             # Windows: copy .env.example .env
 python run.py
 ```
 
-Set `OWNER_PASSWORD` in `.env` first, then open http://localhost:8000. Without an API key the app runs in demo mode, where every answer is canned.
+Set `OWNER_PASSWORD` in `.env` first, then open http://localhost:8000. Without an AI service the app runs in demo mode, where every answer is canned.
 
 Run the tests with `python -m pytest`. `tests/departments` has one file for each of the 14 departments and takes every agent through its whole job. These tests use prepared answers, so they check the app and not the AI model.
+
+## AI services
+
+Open the Company page and press "Add AI service". It knows Gemini, Groq, OpenRouter, OpenAI, Claude, DeepSeek, Mistral, Cerebras, Together AI and Ollama, and takes any other service that copies the OpenAI format. Load the list of models, pick one and press Test.
+
+With two or more services, one works and another reviews. When one fails or its limit is used up, the next takes over. Keys are saved encrypted with `SECRET_KEY` and are never shown again.
+
+## Records, support and posts
+
+- **Records** holds money, invoices, projects, staff and things such as licences. The app adds everything up itself. Agents can make invoice drafts but never change what you wrote.
+- **Support** collects tickets from the contact form. Agents write the replies, and you approve them before they go out.
+- **Posts** are written with a square picture. Copy them by hand, or set `PUBLISH_WEBHOOK` to send them to n8n, Make or your own server as `text` and `picture_base64`.
 
 ## Find real leads
 
@@ -83,7 +98,7 @@ After that, smaller towns work too. Map data is from OpenStreetMap contributors,
 python -m app.exam
 ```
 
-Every agent gets one real task, such as a salary sheet or a contract line to check. Code checks the figures and facts it can check, and the reviewer model marks the rest. The exam needs an API key. If the free limit runs out, run the same command later and it goes on from there.
+Every agent gets one real task, such as a salary sheet or a contract line to check. Code checks the figures and facts it can check, and the reviewer model marks the rest. The exam needs an AI service. If the free limit runs out, run the same command later and it goes on from there.
 
 `python -m app.exam --agent cfo` tests one agent again. `--show` prints the results. The office shows them too when you click a room.
 
@@ -95,9 +110,10 @@ Every agent gets one real task, such as a salary sheet or a contract line to che
 
 - It finds only businesses that are on OpenStreetMap. A business without a website there may still have one, so check first.
 - It does not send WhatsApp messages. It writes them and opens WhatsApp with the text ready, and you press send.
-- It does not post to social media, make phone calls or payments, or run and deploy code. The agents write these things and a person uses them.
+- It does not make phone calls or payments, or deploy code. Posts only go out when you press Publish.
+- The sandbox knows plain Python only, so code that needs packages or a database is written but not tried. The agents write these things and a person uses them.
 - Agents can be wrong. Two models reviewing each other catch many mistakes, but not all of them.
 
 ## Built with
 
-Python, FastAPI, SQLAlchemy, Gemini, Groq, and plain JavaScript. Fonts: Anek by Ek Type (SIL Open Font License).
+Python, FastAPI, SQLAlchemy, Pydantic Monty and plain JavaScript, with the AI service you choose. Fonts: Anek by Ek Type (SIL Open Font License).

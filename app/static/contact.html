@@ -14,7 +14,9 @@
       <div class="field"><label for="person">Your name</label><input id="person" name="person" required maxlength="120" autocomplete="name"></div>
       <div class="field"><label for="firm">Company (optional)</label><input id="firm" name="company" maxlength="160" autocomplete="organization"></div>
       <div class="field"><label for="email">Email</label><input id="email" name="email" type="email" required autocomplete="email"></div>
-      <div class="field"><label for="text">What do you need?</label><textarea id="text" name="message" required minlength="5" maxlength="2000"></textarea></div>
+      <div class="field"><label for="topic">What is it about?</label>
+        <select id="topic" name="topic"><option value="new">I want something new</option><option value="help">I need help with something I already have</option></select></div>
+      <div class="field"><label for="text">Your message</label><textarea id="text" name="message" required minlength="5" maxlength="5000"></textarea></div>
       <div class="trap" aria-hidden="true"><label for="website">Leave this empty</label><input id="website" name="website" tabindex="-1" autocomplete="off"></div>
       <button class="main">Send message</button>
       <p class="hint">We use your email only to answer you.</p>

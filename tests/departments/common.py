@@ -3,11 +3,13 @@
 import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import date
 
 from sqlalchemy import select
 
 from app.agents import AGENTS, DEPARTMENTS
-from app.db import Company, Lead, MapFile, Memory, Note, Place, Run, Task, ToolUse, make_session_factory
+from app.books import InvoiceIn, Line, new_invoice
+from app.db import Company, Lead, MapFile, Memory, MoneyEntry, Note, Place, Project, Run, Staff, Task, Thing, Ticket, ToolUse, make_session_factory
 from app.engine import Engine, Review
 from app.exam import examine
 from app.exam_tasks import COMPANY, LEADS
@@ -22,7 +24,24 @@ TOOL_USES = {
     "list_leads": (dict(query="rina"), "Rina Fashion"),
     "read_lead": (dict(id=2), "Wants patients to book online"),
     "find_businesses": (dict(kind="dentist", place="Khulna"), "Rupsha Dental"),
+    "book_summary": (dict(month="2026-12"), '"came_in": 12500'),
+    "read_records": (dict(table="things"), "more_pages"),
+    "run_code": (dict(code="print(sum(range(5)))"), "10"),
     "remember": (dict(text="Short offers get faster answers."), "Noted"),
+}
+
+
+def tool_use(agent, name):
+    arguments, result = TOOL_USES[name]
+    if name == "read_records" and agent.records:
+        table = agent.records[0]
+        return dict(table=table), RECORD_SAMPLES[table]
+    return arguments, result
+
+
+RECORD_SAMPLES = {
+    "money": "First half of the website", "invoices": "NX-0001", "salaries": '"pay": 30000', "staff": "Rafi", "things": "Laptop",
+    "projects": "Clinic booking site", "tickets": "The page is slow",
 }
 
 
@@ -43,6 +62,12 @@ def office():
             db.add(Company(id=1, **COMPANY))
             db.add_all([Lead(**lead) for lead in LEADS])
             db.add(Memory(agent="support_manager", text="Clinic owners answer in the evening.", active=True))
+            db.add(MoneyEntry(day=date(2026, 12, 2), direction="in", category="Website", amount=12500, note="First half of the website", receipt=True))
+            db.add(Staff(name="Rafi", job="Developer", pay=30000))
+            db.add(Thing(name="Laptop", kind="device", quantity=4))
+            db.add(Project(name="Clinic booking site", customer="Khulna Dental", status="running"))
+            db.add(Ticket(person="Dr Hasan", email="hasan@example.com", message="The page is slow since Monday"))
+            new_invoice(db, InvoiceIn(customer="Khulna Dental", lines=[Line(name="Website", quantity=1, price=25000)]))
             db.add(MapFile(id=1, name="sample", places=1))
             db.add(Place(id="node/1", kind="dentist", name="Rupsha Dental", phone="01900000000", lat=22.82, lon=89.55))
             db.commit()
@@ -65,7 +90,7 @@ def run_goal(sessions, *answers, goal="Do good work for a clinic in Khulna"):
 
 
 def sums(case):
-    return [use("calculator", expression=s) for s in case.sums]
+    return [use("calculator", expression=s) for s in case.sums] + ([use("run_code", code="print(1)")] if "```python\ndef" in case.good else [])
 
 
 def check_agent(key, case):
@@ -115,7 +140,7 @@ def check_tools(key):
     agent = AGENTS[key]
     mine = tools_for(agent, reviewing=False)
     with office() as sessions:
-        steps = [use(name, **TOOL_USES[name][0]) for name in mine]
+        steps = [use(name, **tool_use(agent, name)[0]) for name in mine]
         db, run, tasks, _ = run_goal(
             sessions, plan(("qc_inspector", []), (key, [])), work("The first finished document of this goal"), GOOD,
             *steps, work("The finished document 2026"), *reviewer_sums(agent), GOOD, REPORT,
@@ -124,7 +149,7 @@ def check_tools(key):
         used = db.scalars(select(ToolUse).where(ToolUse.task_id == tasks[1].id, ToolUse.role == "worker").order_by(ToolUse.id)).all()
         assert [u.tool for u in used] == mine
         for u in used:
-            assert u.ok and TOOL_USES[u.tool][1] in u.result, (u.tool, u.result)
+            assert u.ok and tool_use(agent, u.tool)[1] in u.result, (u.tool, u.result)
         db.close()
     for name in set(TOOLS) - set(mine):
         with office() as sessions:

@@ -16,6 +16,7 @@ const EMAIL_STATE = { queued: "Waiting to be sent", sending: "Sending", sent: "S
 const TOOL_NAMES = {
   calculator: "used the calculator", search_memory: "searched the memory", read_task: "read another file",
   list_leads: "looked through the leads", read_lead: "read one lead", remember: "noted a lesson", find_businesses: "searched the map",
+  book_summary: "added up the books", read_records: "read the records", run_code: "ran some code",
 };
 const IDEAS = [
   "Find dental clinics in Khulna that show no website on the map, and prepare an offer for them",
@@ -98,6 +99,8 @@ async function loadOverview() {
   state.overview = await api("GET", "/overview");
   document.title = state.overview.app;
   document.getElementById("brand").textContent = state.overview.app;
+  document.querySelector('[data-page="support"] .dot')?.remove();
+  if (state.overview.open_tickets) document.querySelector('[data-page="support"]').append(h("span", { className: "dot" }, state.overview.open_tickets));
 }
 
 async function show(name) {
@@ -115,6 +118,8 @@ async function show(name) {
     await loadRun();
   }
   if (name === "leads") await showLeads();
+  if (name === "support") await showSupport();
+  if (name === "records") await showRecords();
   if (name === "company") await showCompany();
   scrollTo(0, 0);
 }
@@ -181,7 +186,7 @@ function drawStatus(run) {
     if (box.querySelector("textarea")) return;
     const text = h("textarea", { id: "goal", value: state.goal, maxLength: 2000, oninput: (e) => { state.goal = e.target.value; } });
     box.replaceChildren(
-      ...(state.overview.demo ? [h("p", { className: "demo" }, "Demo mode: the agents give canned answers. Add an API key in .env for real work.")] : []),
+      ...(state.overview.demo ? [h("p", { className: "demo" }, "Demo mode: the agents give canned answers. Add an AI service on the Company page for real work.")] : []),
       h("h1", {}, "What should the company get done?"),
       h("form", {
         onsubmit: (e) => {
@@ -292,6 +297,7 @@ function toolDetail(use) {
   if (use.tool === "calculator") return `: ${use.result}`;
   if (use.tool === "remember") return `: ${use.arguments.text}`;
   if (use.tool === "find_businesses") return ` for ${use.arguments.kind} in ${use.arguments.place}${use.result.startsWith("{") ? `, ${JSON.parse(use.result).total} found` : ""}`;
+  if (use.tool === "read_records") return `: ${use.arguments.table}`;
   if (use.tool === "search_memory") return ` for "${use.arguments.query}"`;
   return "";
 }
@@ -406,6 +412,13 @@ function documentView(task, run) {
     h("p", { className: "hint" }, task.brief),
     markdown(out.document),
     mails.length > 0 && h("div", { className: "extra" }, h("h3", {}, "Emails"), mails),
+    out.actions.filter((a) => a.type === "reply_ticket").map((a) => h("div", { className: "mail" },
+      h("strong", {}, `Reply to ${run.tickets[a.ticket_id]?.person || "a deleted ticket"}`), h("p", { className: "hint" }, run.tickets[a.ticket_id]?.message || ""), h("pre", {}, a.body))),
+    out.actions.filter((a) => a.type === "publish_post").map((a) => h("div", { className: "mail" }, h("strong", {}, "Post"),
+      a.picture && pictureView(a.picture), a.body && h("pre", {}, a.body), h("p", { className: "hint" }, task.status === "approved" ? "Ready on the Records page, under Posts." : "Draft"))),
+    out.actions.filter((a) => a.type === "make_invoice").map((a) => h("div", { className: "mail" }, h("strong", {}, `Invoice for ${a.invoice.customer}`),
+      h("table", {}, h("tbody", {}, a.invoice.lines.map((l) => h("tr", {}, h("td", {}, l.name), h("td", {}, `${Number(l.quantity)} x ${taka(l.price)}`), h("td", {}, taka(l.quantity * l.price)))))),
+      h("p", { className: "hint" }, task.status === "approved" ? "Saved as a draft on the Records page, under Invoices." : "Draft"))),
     messages.length > 0 && h("div", { className: "extra" }, h("h3", {}, "WhatsApp messages"), messages.map((a) => messageView(a, run.leads[a.lead_id], task))),
     added.length > 0 && h("div", { className: "extra" }, h("h3", {}, "New leads from the map"),
       h("table", {}, h("tbody", {}, added.map((a) => h("tr", {}, h("td", {}, run.places[a.place_id] || a.place_id), h("td", {}, h("b", {}, a.score)), h("td", {}, a.reason))))),
@@ -603,7 +616,7 @@ async function showCompany() {
   const language = h("select", { id: "language", name: "language" }, ["English", "Bangla"].map((l) => h("option", { value: l }, l)));
   language.value = company.language;
 
-  page.replaceChildren(h("div", { className: "content columns" },
+  page.replaceChildren(await servicesView(), h("div", { className: "content columns" },
     h("section", {},
       h("h1", {}, "Company"),
       h("p", { className: "intro" }, "Every agent reads this before working. What is not written here, they must not claim."),

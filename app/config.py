@@ -24,8 +24,20 @@ def env(name, default=""):
 APP_NAME = env("APP_NAME", "Kormi")
 COMPANY_NAME = env("COMPANY_NAME", "NeXora Technologies")
 OWNER_PASSWORD = env("OWNER_PASSWORD")
-# A random key still works, but every restart signs the owner out.
-SECRET_KEY = env("SECRET_KEY") or secrets.token_hex(32)
+
+
+def own_secret(path="kormi.key"):
+    """Without SECRET_KEY, make one and keep it in a file, so a restart does not lose saved API keys."""
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            return f.read().strip()
+    value = secrets.token_hex(32)
+    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+        f.write(value)
+    return value
+
+
+SECRET_KEY = env("SECRET_KEY") or own_secret()
 COOKIE_SECURE = env("COOKIE_SECURE", "false").lower() == "true"
 
 DATABASE_URL = env("DATABASE_URL", "sqlite:///kormi.db")
@@ -38,6 +50,10 @@ GEMINI_API_KEY = env("GEMINI_API_KEY")
 GEMINI_MODEL = env("GEMINI_MODEL", "gemini-2.5-flash")
 GROQ_API_KEY = env("GROQ_API_KEY")
 GROQ_MODEL = env("GROQ_MODEL", "openai/gpt-oss-120b")
+# Any other service that copies the OpenAI format.
+AI_URL = env("AI_URL")
+AI_KEY = env("AI_KEY")
+AI_MODEL = env("AI_MODEL")
 LLM_TIMEOUT = float(env("LLM_TIMEOUT", "90"))
 # Pause between model calls, so a free API key does not hit its rate limit.
 LLM_PAUSE = float(env("LLM_PAUSE", "4"))
@@ -45,7 +61,7 @@ LLM_PAUSE = float(env("LLM_PAUSE", "4"))
 MAX_TASKS = int(env("MAX_TASKS", "8"))
 MAX_REVISIONS = int(env("MAX_REVISIONS", "2"))
 MAX_CALLS_PER_RUN = int(env("MAX_CALLS_PER_RUN", "120"))
-MAX_STEPS = int(env("MAX_STEPS", "7"))
+MAX_STEPS = int(env("MAX_STEPS", "8"))
 PASS_SCORE = int(env("PASS_SCORE", "7"))
 MAX_EMAILS_PER_DAY = int(env("MAX_EMAILS_PER_DAY", "20"))
 EMAIL_GAP_DAYS = int(env("EMAIL_GAP_DAYS", "3"))
@@ -57,6 +73,9 @@ MAP_SERVERS = env(
 ).split()
 # The map servers like to know whom to write to when something goes wrong.
 MAP_CONTACT = env("MAP_CONTACT")
+
+# A web address that receives finished posts, for example an n8n or Make webhook.
+PUBLISH_WEBHOOK = env("PUBLISH_WEBHOOK")
 
 SMTP_HOST = env("SMTP_HOST")
 SMTP_PORT = int(env("SMTP_PORT", "587"))

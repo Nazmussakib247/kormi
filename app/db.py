@@ -1,6 +1,8 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from decimal import Decimal
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, create_engine, inspect, text
+from sqlalchemy import JSON, BigInteger, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, create_engine, inspect, text
+from sqlalchemy.types import TypeDecorator
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 from app import config
@@ -12,6 +14,19 @@ def now():
 
 class Base(DeclarativeBase):
     pass
+
+
+class Money(TypeDecorator):
+    """Kept as whole paisa, so sums are always exact."""
+
+    impl = BigInteger
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        return None if value is None else int((Decimal(str(value)) * 100).to_integral_value())
+
+    def process_result_value(self, value, dialect):
+        return None if value is None else Decimal(value) / 100
 
 
 class Company(Base):
@@ -189,11 +204,122 @@ class ExamResult(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
+class AIProvider(Base):
+    __tablename__ = "ai_providers"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(60))
+    kind: Mapped[str] = mapped_column(String(20))
+    url: Mapped[str] = mapped_column(String(300))
+    key: Mapped[str] = mapped_column(Text, default="")
+    model: Mapped[str] = mapped_column(String(120))
+    # both, worker or reviewer
+    role: Mapped[str] = mapped_column(String(10), default="both")
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    changed_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class MoneyEntry(Base):
+    """Money that came in or went out."""
+
+    __tablename__ = "money"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    day: Mapped[date] = mapped_column(Date, index=True)
+    direction: Mapped[str] = mapped_column(String(3))
+    category: Mapped[str] = mapped_column(String(60))
+    amount: Mapped[Decimal] = mapped_column(Money)
+    note: Mapped[str] = mapped_column(String(300), default="")
+    receipt: Mapped[bool] = mapped_column(Boolean, default=False)
+    invoice_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class Invoice(Base):
+    __tablename__ = "invoices"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    number: Mapped[str] = mapped_column(String(20), unique=True)
+    customer: Mapped[str] = mapped_column(String(160))
+    email: Mapped[str] = mapped_column(String(200), default="")
+    lines: Mapped[list] = mapped_column(JSON)
+    note: Mapped[str] = mapped_column(Text, default="")
+    # draft, sent, paid, cancelled
+    status: Mapped[str] = mapped_column(String(12), default="draft")
+    paid: Mapped[Decimal] = mapped_column(Money, default=Decimal(0))
+    day: Mapped[date] = mapped_column(Date)
+    due: Mapped[date] = mapped_column(Date)
+    task_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class Staff(Base):
+    __tablename__ = "staff"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    job: Mapped[str] = mapped_column(String(120))
+    pay: Mapped[Decimal] = mapped_column(Money, default=Decimal(0))
+    joined: Mapped[date | None] = mapped_column(Date, nullable=True)
+    leave_left: Mapped[int] = mapped_column(Integer, default=0)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    note: Mapped[str] = mapped_column(String(300), default="")
+
+
+class Thing(Base):
+    """Devices, licences, hosting and supplies."""
+
+    __tablename__ = "things"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(160))
+    kind: Mapped[str] = mapped_column(String(40))
+    quantity: Mapped[int] = mapped_column(Integer, default=1)
+    reorder_at: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    renews_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    cost: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
+    supplier: Mapped[str] = mapped_column(String(160), default="")
+    note: Mapped[str] = mapped_column(String(300), default="")
+
+
+class Project(Base):
+    __tablename__ = "projects"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(160))
+    customer: Mapped[str] = mapped_column(String(160), default="")
+    # planned, running, waiting, done
+    status: Mapped[str] = mapped_column(String(12), default="planned")
+    due: Mapped[date | None] = mapped_column(Date, nullable=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+
+
+class Ticket(Base):
+    __tablename__ = "tickets"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    person: Mapped[str] = mapped_column(String(120))
+    company: Mapped[str] = mapped_column(String(160), default="")
+    email: Mapped[str] = mapped_column(String(200), default="")
+    message: Mapped[str] = mapped_column(Text)
+    # open, ready (a reply waits to be sent), answered, closed
+    status: Mapped[str] = mapped_column(String(12), default="open")
+    reply: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class Post(Base):
+    __tablename__ = "posts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    author: Mapped[str] = mapped_column(String(30))
+    text: Mapped[str] = mapped_column(Text, default="")
+    picture: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # ready, published
+    status: Mapped[str] = mapped_column(String(12), default="ready")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class Email(Base):
     __tablename__ = "emails"
     id: Mapped[int] = mapped_column(primary_key=True)
     task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"), index=True)
     lead_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ticket_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     to_address: Mapped[str] = mapped_column(String(200))
     subject: Mapped[str] = mapped_column(String(300))
     body: Mapped[str] = mapped_column(Text)
@@ -204,9 +330,12 @@ class Email(Base):
 
 
 def add_missing_columns(engine):
-    """Databases made by an earlier version lack the newer lead columns."""
+    """Databases made by an earlier version lack the newer columns."""
     have = {c["name"] for c in inspect(engine).get_columns("leads")}
+    email = {c["name"] for c in inspect(engine).get_columns("emails")}
     with engine.begin() as connection:
+        if "ticket_id" not in email:
+            connection.execute(text("ALTER TABLE emails ADD COLUMN ticket_id INTEGER"))
         for column in ("phone", "website", "address", "place_id"):
             if column not in have:
                 size = Lead.__table__.c[column].type.length
