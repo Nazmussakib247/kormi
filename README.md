@@ -47,7 +47,7 @@ The last column lists jobs that need a person. No agent pretends to do them. An 
 | Legal and compliance | Legal advisor, Company secretary, Compliance officer | |
 | Maintenance and security | Maintenance engineer | Electrician, Security guard, Cleaner |
 
-A manager normally reviews the staff. Money goes to audit and outgoing sales emails go to compliance. The Team page shows who checks whom. To change the team, edit `app/agents.py`.
+A manager normally reviews the staff. Money goes to audit and outgoing sales emails go to compliance. Click a room in the office to see who works there and who checks them. To change the team, edit `app/agents.py`.
 
 ## Run it
 

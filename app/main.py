@@ -147,7 +147,7 @@ def create_app(sessions=None, llm=None, start_worker=True):
             "email_ready": mailer.ready(),
             "company": row(company),
             "agents": [{"key": a.key, "name": a.name, "job": a.job, "reviewer": a.reviewer} for a in AGENTS.values()],
-            "departments": [{"name": d.name, "agents": [a.key for a in d.agents], "people": d.people} for d in DEPARTMENTS],
+            "departments": [{"key": d.key, "name": d.name, "agents": [a.key for a in d.agents], "people": d.people} for d in DEPARTMENTS],
             "runs": [
                 {"id": r.id, "goal": r.goal, "status": r.status, "waiting": dict(map(tuple, waiting)).get(r.id, 0)}
                 for r in runs
@@ -271,6 +271,7 @@ def create_app(sessions=None, llm=None, start_worker=True):
         leads = db.scalars(select(Lead).where(Lead.id.in_(wanted))).all() if wanted else []
         return {
             **row(run),
+            "active_agent": active_agent(run),
             "tasks": [
                 {**row(t), "notes": [row(n) for n in notes if n.task_id == t.id],
                  "tools": [row(u) for u in uses if u.task_id == t.id],
@@ -339,6 +340,12 @@ def create_app(sessions=None, llm=None, start_worker=True):
         return response
 
     return app
+
+
+def active_agent(run):
+    """The agent at work now. The activity line always starts with its name."""
+    names = [a for a in AGENTS.values() if run.activity.startswith(a.name + " ")]
+    return max(names, key=lambda a: len(a.name)).key if names else None
 
 
 def row(item):

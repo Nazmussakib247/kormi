@@ -10,7 +10,7 @@ from app.engine import Action, Plan, PlannedTask, Report, Review, ReviewStep, Wo
 class DemoLLM:
     demo = True
 
-    def __init__(self, delay=1.5):
+    def __init__(self, delay=2.5):
         self.delay = delay
 
     def ask(self, role, system, prompt, shape, check=None):
