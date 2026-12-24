@@ -1,0 +1,93 @@
+"""Canned answers for trying the app without an API key. No AI is involved."""
+
+import json
+import re
+import time
+
+from app.engine import Action, Plan, PlannedTask, Report, Review, Work
+
+
+class DemoLLM:
+    demo = True
+
+    def __init__(self, delay=1.5):
+        self.delay = delay
+
+    def ask(self, role, system, prompt, shape, check=None):
+        time.sleep(self.delay)
+        agent = re.search(r"You are the (.+?) agent", system)
+        name = agent.group(1) if agent else "CEO"
+        if shape is Plan:
+            return self.plan(prompt)
+        if shape is Review:
+            return self.review(system, prompt)
+        if shape is Report:
+            return Report(report=(
+                "## Result\nThe team finished the demo tasks. The post, the lead scores, the emails and the budget are ready to read.\n\n"
+                "## Next steps\n1. Add your company facts, so the text is about your real services.\n"
+                "2. Add an API key to replace these canned answers with real work.\n\n"
+                "*This is a demo run. Every text in it is a fixed example.*"
+            ))
+        return self.work(name, prompt)
+
+    def leads(self, prompt):
+        found = re.search(r"Lead records:\n(\[.*?\])\n?(?:\n|$)", prompt, re.S)
+        return json.loads(found.group(1)) if found else []
+
+    def plan(self, prompt):
+        tasks = [
+            PlannedTask(agent="marketing", title="Write a post about slow, outdated websites",
+                        brief="One LinkedIn post for small business owners that explains the problem and invites them to a free site check."),
+            PlannedTask(agent="leadgen", title="Score the leads in the list",
+                        brief="Give every lead a fit score from 0 to 100 with a reason taken from its record."),
+            PlannedTask(agent="finance", title="Budget for one website project",
+                        brief="Cost table for a five page website, with totals and assumptions."),
+        ]
+        if "Leads in the list: 0" not in prompt:
+            tasks.insert(2, PlannedTask(agent="sales", title="First email to the best leads", depends_on=[2],
+                                        brief="A short, personal email to each lead that scored well and has an email address."))
+        return Plan(summary="Marketing brings attention, lead generation finds who fits, sales writes to them, "
+                            "and finance prepares the numbers for a first offer.", tasks=tasks)
+
+    def work(self, name, prompt):
+        again = "sent back with this feedback" in prompt
+        if name == "Marketing":
+            ending = ("\n\nSend us your website address and we will reply with the three things to fix first."
+                      if again else "\n\nContact us to learn more about our services.")
+            return Work(summary="Second version, with one clear next step for the reader." if again else "LinkedIn post about slow websites.",
+                        document="A customer opens your website on a phone. It takes nine seconds to load. "
+                                 "They close it and call the next shop.\n\nMost owners never see this happen, because nobody calls to complain." + ending,
+                        assumptions=["The load time is an example, not a measurement."])
+        if name == "Lead generation":
+            leads = self.leads(prompt)
+            scored = [(l, min(95, 35 + min(len(l["notes"]), 80) // 2 + (20 if l["has_email"] else 0))) for l in leads]
+            rows = "\n".join(f"| {l['company'] or l['person']} | {s} |" for l, s in scored) or "| No leads yet | 0 |"
+            return Work(summary=f"Scored {len(leads)} leads.",
+                        document=f"| Lead | Score |\n|---|---|\n{rows}\n\nLook next for shops and clinics that take bookings by phone.",
+                        actions=[Action(type="score_lead", lead_id=l["id"], score=s,
+                                        reason="Has notes and an email address." if l["has_email"] else "No email address in the record.")
+                                 for l, s in scored])
+        if name == "Sales":
+            chosen = [l for l in self.leads(prompt) if l["can_email"]][:3]
+            actions = []
+            for l in chosen:
+                opening = (f"This is what we noted about {l['company'] or 'your business'}: {l['notes'][:120].rstrip('.').lower()}."
+                           if again and l["notes"] else "We help businesses grow with modern software.")
+                actions.append(Action(type="send_email", lead_id=l["id"], subject=f"A question about {l['company'] or 'your website'}",
+                                      body=f"Hello {l['person'] or 'there'},\n\n{opening}\n\nWould a 15 minute call this week be useful?"))
+            return Work(summary="Each email now starts from the lead's own situation." if again else f"Drafted {len(actions)} first emails.",
+                        document="One short email for each lead we may write to. The texts are listed under Emails.", actions=actions)
+        return Work(summary="Budget table for a five page website.",
+                    document="| Item | Days | Cost |\n|---|---|---|\n| Design | 3 | 300 |\n| Build | 6 | 600 |\n| Testing | 2 | 200 |\n| **Total** | **11** | **1100** |",
+                    assumptions=["One day of work costs 100. Replace this with your own rate."])
+
+    def review(self, system, prompt):
+        if "We help businesses grow with modern software" in prompt:
+            return Review(approved=False, score=4, feedback="The opening line could go to anyone. Start each email with something from that lead's own record.")
+        if "Contact us to learn more" in prompt:
+            return Review(approved=False, score=5, feedback="The ending is vague. Tell the reader one exact thing to do and what they get for it.")
+        if "Finance agent" in system.split("reviewing", 1)[-1]:
+            return Review(approved=True, score=8, feedback="The totals add up and the day rate is marked as an assumption.")
+        if "Lead generation agent" in system.split("reviewing", 1)[-1]:
+            return Review(approved=True, score=8, feedback="Each score points to something in the record.")
+        return Review(approved=True, score=9, feedback="The feedback is dealt with. Ready to use.")

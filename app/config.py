@@ -1,0 +1,55 @@
+import os
+import secrets
+
+
+def load_env_file(path=".env"):
+    if not os.path.exists(path):
+        return
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            os.environ.setdefault(key.strip(), value.strip().strip('"'))
+
+
+load_env_file()
+
+
+def env(name, default=""):
+    return os.environ.get(name, "").strip() or default
+
+
+APP_NAME = env("APP_NAME", "Kormi")
+OWNER_PASSWORD = env("OWNER_PASSWORD")
+# A random key still works, but every restart signs the owner out.
+SECRET_KEY = env("SECRET_KEY") or secrets.token_hex(32)
+COOKIE_SECURE = env("COOKIE_SECURE", "false").lower() == "true"
+
+DATABASE_URL = env("DATABASE_URL", "sqlite:///kormi.db")
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql+psycopg://", 1)
+elif DATABASE_URL.startswith("postgresql://"):
+    DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+psycopg://", 1)
+
+GEMINI_API_KEY = env("GEMINI_API_KEY")
+GEMINI_MODEL = env("GEMINI_MODEL", "gemini-2.5-flash")
+GROQ_API_KEY = env("GROQ_API_KEY")
+GROQ_MODEL = env("GROQ_MODEL", "openai/gpt-oss-120b")
+LLM_TIMEOUT = float(env("LLM_TIMEOUT", "90"))
+# Pause between model calls, so a free API key does not hit its rate limit.
+LLM_PAUSE = float(env("LLM_PAUSE", "4"))
+
+MAX_TASKS = int(env("MAX_TASKS", "8"))
+MAX_REVISIONS = int(env("MAX_REVISIONS", "2"))
+MAX_CALLS_PER_RUN = int(env("MAX_CALLS_PER_RUN", "60"))
+PASS_SCORE = int(env("PASS_SCORE", "7"))
+MAX_EMAILS_PER_DAY = int(env("MAX_EMAILS_PER_DAY", "20"))
+EMAIL_GAP_DAYS = int(env("EMAIL_GAP_DAYS", "3"))
+
+SMTP_HOST = env("SMTP_HOST")
+SMTP_PORT = int(env("SMTP_PORT", "587"))
+SMTP_USER = env("SMTP_USER")
+SMTP_PASSWORD = env("SMTP_PASSWORD")
+MAIL_FROM = env("MAIL_FROM", SMTP_USER)

@@ -1,0 +1,343 @@
+import csv
+import hmac
+import io
+import logging
+import time
+from collections import deque
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Literal
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy import func, select
+from starlette.middleware.sessions import SessionMiddleware
+
+from app import config, mailer
+from app.agents import AGENTS
+from app.db import Email, Lead, Note, Run, Task, get_company, make_session_factory, now
+from app.demo import DemoLLM
+from app.engine import Engine, Worker, owner_decision
+from app.llm import LLM
+
+logging.basicConfig(level=logging.INFO)
+STATIC = Path(__file__).parent / "static"
+OPEN_RUNS = ("planning", "running", "waiting_owner", "paused")
+
+
+class RateLimit:
+    """Counts all visitors together. The address a proxy reports can be faked, so it is not used."""
+
+    def __init__(self, times, seconds):
+        self.times, self.seconds = times, seconds
+        self.hits = deque()
+
+    def __call__(self):
+        hits, moment = self.hits, time.monotonic()
+        while hits and moment - hits[0] > self.seconds:
+            hits.popleft()
+        if len(hits) >= self.times:
+            raise HTTPException(429, "Too many attempts. Wait a few minutes and try again.")
+        hits.append(moment)
+
+
+class LoginIn(BaseModel):
+    password: str = Field(max_length=200)
+
+
+class CompanyIn(BaseModel):
+    name: str = Field(max_length=120)
+    services: str = Field(default="", max_length=2000)
+    customers: str = Field(default="", max_length=2000)
+    facts: str = Field(default="", max_length=6000)
+    language: Literal["English", "Bangla"] = "English"
+    auto_send: bool = False
+
+
+class LeadIn(BaseModel):
+    company: str = Field(default="", max_length=160)
+    person: str = Field(default="", max_length=120)
+    email: EmailStr | Literal[""] = ""
+    notes: str = Field(default="", max_length=2000)
+
+
+class LeadChange(BaseModel):
+    do_not_contact: bool
+
+
+class ImportIn(BaseModel):
+    text: str = Field(max_length=200_000)
+
+
+class ContactIn(BaseModel):
+    person: str = Field(min_length=1, max_length=120)
+    company: str = Field(default="", max_length=160)
+    email: EmailStr
+    message: str = Field(min_length=5, max_length=2000)
+    website: str = ""  # hidden field, only bots fill it in
+
+
+class RunIn(BaseModel):
+    goal: str = Field(min_length=10, max_length=2000)
+
+
+class DecisionIn(BaseModel):
+    decision: Literal["approve", "revise", "reject"]
+    feedback: str = Field(default="", max_length=2000)
+
+
+def create_app(sessions=None, llm=None, start_worker=True):
+    if not config.OWNER_PASSWORD:
+        raise RuntimeError("Set OWNER_PASSWORD in .env before starting. See .env.example.")
+    sessions = sessions or make_session_factory()
+    if llm is None:
+        llm = LLM()
+        if not llm.providers:
+            llm = DemoLLM()
+    engine = Engine(sessions, llm)
+    worker = Worker(sessions, engine)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        if start_worker:
+            worker.start()
+        yield
+        worker.stop()
+
+    app = FastAPI(title=config.APP_NAME, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(
+        SessionMiddleware, secret_key=config.SECRET_KEY, same_site="strict",
+        https_only=config.COOKIE_SECURE, max_age=7 * 24 * 3600,
+    )
+
+    def database():
+        with sessions() as db:
+            yield db
+
+    def owner(request: Request):
+        if not request.session.get("owner"):
+            raise HTTPException(401, "Sign in first.")
+
+    signed_in = [Depends(owner)]
+
+    @app.post("/api/login", dependencies=[Depends(RateLimit(15, 600))])
+    def login(data: LoginIn, request: Request):
+        if not hmac.compare_digest(data.password.encode(), config.OWNER_PASSWORD.encode()):
+            raise HTTPException(401, "That password is not right.")
+        request.session["owner"] = True
+        return {"ok": True}
+
+    @app.post("/api/logout")
+    def logout(request: Request):
+        request.session.clear()
+        return {"ok": True}
+
+    @app.get("/api/overview", dependencies=signed_in)
+    def overview(db=Depends(database)):
+        company = get_company(db)
+        runs = db.scalars(select(Run).order_by(Run.id.desc()).limit(30)).all()
+        waiting = db.execute(
+            select(Task.run_id, func.count()).where(Task.status == "waiting_owner").group_by(Task.run_id)
+        ).all()
+        return {
+            "app": config.APP_NAME,
+            "demo": llm.demo,
+            "email_ready": mailer.ready(),
+            "company": row(company),
+            "agents": [{"key": a.key, "name": a.name, "job": a.job, "reviewer": a.reviewer} for a in AGENTS.values()],
+            "runs": [
+                {"id": r.id, "goal": r.goal, "status": r.status, "waiting": dict(map(tuple, waiting)).get(r.id, 0)}
+                for r in runs
+            ],
+        }
+
+    @app.put("/api/company", dependencies=signed_in)
+    def save_company(data: CompanyIn, db=Depends(database)):
+        company = get_company(db)
+        for key, value in data.model_dump().items():
+            setattr(company, key, value.strip() if isinstance(value, str) else value)
+        db.commit()
+        return row(company)
+
+    @app.get("/api/leads", dependencies=signed_in)
+    def list_leads(db=Depends(database)):
+        return [row(l) for l in db.scalars(select(Lead).order_by(Lead.score.desc().nulls_last(), Lead.id.desc()).limit(500))]
+
+    @app.post("/api/leads", dependencies=signed_in, status_code=201)
+    def add_lead(data: LeadIn, db=Depends(database)):
+        if not (data.company or data.person):
+            raise HTTPException(422, "Give a company or a person's name.")
+        if data.email and find_lead(db, data.email):
+            raise HTTPException(409, "A lead with this email is already in the list.")
+        lead = Lead(**data.model_dump())
+        db.add(lead)
+        db.commit()
+        return row(lead)
+
+    @app.post("/api/leads/import", dependencies=signed_in)
+    def import_leads(data: ImportIn, db=Depends(database)):
+        reader = csv.DictReader(io.StringIO(data.text.strip()))
+        columns = [(c or "").strip().lower() for c in reader.fieldnames or []]
+        if not {"company", "person"} & set(columns):
+            raise HTTPException(422, "The first line must name the columns: company, person, email, notes.")
+        reader.fieldnames = columns
+        added, skipped = 0, []
+        for line, item in enumerate(reader, 2):
+            if line > 1001:
+                skipped.append("Only the first 1000 rows were read.")
+                break
+            values = {k: (item.get(k) or "").strip() for k in ("company", "person", "email", "notes")}
+            try:
+                lead = LeadIn(**values)
+            except ValueError:
+                skipped.append(f"Line {line}: a value is too long or the email is not valid.")
+                continue
+            if not (lead.company or lead.person):
+                skipped.append(f"Line {line}: no company or person.")
+            elif lead.email and find_lead(db, lead.email):
+                skipped.append(f"Line {line}: {lead.email} is already in the list.")
+            else:
+                db.add(Lead(**lead.model_dump()))
+                db.flush()
+                added += 1
+        db.commit()
+        return {"added": added, "skipped": skipped}
+
+    @app.patch("/api/leads/{lead_id}", dependencies=signed_in)
+    def change_lead(lead_id: int, data: LeadChange, db=Depends(database)):
+        lead = get_or_404(db, Lead, lead_id)
+        lead.do_not_contact = data.do_not_contact
+        db.commit()
+        return row(lead)
+
+    @app.delete("/api/leads/{lead_id}", dependencies=signed_in, status_code=204)
+    def delete_lead(lead_id: int, db=Depends(database)):
+        db.delete(get_or_404(db, Lead, lead_id))
+        db.commit()
+
+    # The public form on /contact. This is how strangers become leads.
+    @app.post("/api/contact", dependencies=[Depends(RateLimit(60, 600))])
+    def contact(data: ContactIn, db=Depends(database)):
+        if data.website:
+            return {"ok": True}
+        lead = find_lead(db, data.email)
+        if lead:
+            lead.notes = f"{data.message}\n\n{lead.notes}"[:4000]
+        else:
+            db.add(Lead(company=data.company, person=data.person, email=data.email, notes=data.message, source="contact form"))
+        db.commit()
+        return {"ok": True}
+
+    @app.get("/api/public")
+    def public(db=Depends(database)):
+        company = get_company(db)
+        return {"name": company.name or config.APP_NAME, "services": company.services}
+
+    @app.post("/api/runs", dependencies=signed_in, status_code=201)
+    def start_run(data: RunIn, db=Depends(database)):
+        if db.scalar(select(Run.id).where(Run.status.in_(OPEN_RUNS)).limit(1)):
+            raise HTTPException(409, "The team is still on another goal. Finish or stop it first.")
+        if not get_company(db).name:
+            raise HTTPException(409, "Fill in the Company page first, so the agents know who they work for.")
+        run = Run(goal=data.goal.strip(), demo=llm.demo)
+        db.add(run)
+        db.commit()
+        worker.wake.set()
+        return {"id": run.id}
+
+    @app.get("/api/runs/{run_id}", dependencies=signed_in)
+    def show_run(run_id: int, db=Depends(database)):
+        run = get_or_404(db, Run, run_id)
+        tasks = db.scalars(select(Task).where(Task.run_id == run_id).order_by(Task.number)).all()
+        notes = db.scalars(select(Note).where(Note.run_id == run_id).order_by(Note.id)).all()
+        emails = db.scalars(
+            select(Email).join(Task, Task.id == Email.task_id).where(Task.run_id == run_id).order_by(Email.id)
+        ).all()
+        wanted = {a["lead_id"] for t in tasks if t.output for a in t.output["actions"]}
+        leads = db.scalars(select(Lead).where(Lead.id.in_(wanted))).all() if wanted else []
+        return {
+            **row(run),
+            "tasks": [
+                {**row(t), "notes": [row(n) for n in notes if n.task_id == t.id],
+                 "emails": [row(e) for e in emails if e.task_id == t.id]}
+                for t in tasks
+            ],
+            "leads": {l.id: {"company": l.company, "person": l.person, "email": l.email} for l in leads},
+        }
+
+    @app.post("/api/runs/{run_id}/stop", dependencies=signed_in)
+    def stop_run(run_id: int, db=Depends(database)):
+        run = get_or_404(db, Run, run_id)
+        if run.status not in OPEN_RUNS:
+            raise HTTPException(409, "This goal is already closed.")
+        run.status, run.activity, run.finished_at = "stopped", "", now()
+        db.commit()
+        return {"ok": True}
+
+    @app.post("/api/runs/{run_id}/resume", dependencies=signed_in)
+    def resume_run(run_id: int, db=Depends(database)):
+        run = get_or_404(db, Run, run_id)
+        if run.status != "paused":
+            raise HTTPException(409, "Only a paused goal can continue.")
+        planned = db.scalar(select(Task.id).where(Task.run_id == run.id).limit(1))
+        run.status, run.error, run.calls = "running" if planned else "planning", "", 0
+        db.commit()
+        worker.wake.set()
+        return {"ok": True}
+
+    @app.post("/api/tasks/{task_id}/decision", dependencies=signed_in)
+    def decide(task_id: int, data: DecisionIn, db=Depends(database)):
+        task = get_or_404(db, Task, task_id)
+        try:
+            owner_decision(db, engine, task, data.decision, data.feedback.strip())
+        except ValueError as e:
+            raise HTTPException(409, str(e))
+        worker.wake.set()
+        return {"ok": True}
+
+    @app.get("/health")
+    def health():
+        return {"ok": True}
+
+    @app.get("/")
+    def home(request: Request):
+        if not request.session.get("owner"):
+            return RedirectResponse("/login")
+        return FileResponse(STATIC / "index.html")
+
+    @app.get("/login")
+    def login_page():
+        return FileResponse(STATIC / "login.html")
+
+    @app.get("/contact")
+    def contact_page():
+        return FileResponse(STATIC / "contact.html")
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    @app.middleware("http")
+    async def headers(request, call_next):
+        response = await call_next(request)
+        response.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "same-origin"
+        return response
+
+    return app
+
+
+def row(item):
+    return {c.key: getattr(item, c.key) for c in item.__table__.columns}
+
+
+def get_or_404(db, model, item_id):
+    item = db.get(model, item_id)
+    if item is None:
+        raise HTTPException(404, "Not found.")
+    return item
+
+
+def find_lead(db, email):
+    return db.scalar(select(Lead).where(func.lower(Lead.email) == email.lower()))

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kormi</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <div class="bar">
+      <div class="brand" id="brand">Kormi</div>
+      <nav aria-label="Pages">
+        <button data-page="work">Work</button>
+        <button data-page="leads">Leads</button>
+        <button data-page="company">Company</button>
+      </nav>
+      <button id="logout">Sign out</button>
+    </div>
+  </header>
+  <div class="notice" id="notice" hidden></div>
+  <main id="page"></main>
+  <div class="toast" id="toast" role="status" hidden></div>
+  <script src="/static/marked.umd.js"></script>
+  <script src="/static/purify.min.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
