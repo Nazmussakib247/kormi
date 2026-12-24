@@ -2,9 +2,11 @@
 
 A small IT company run by AI agents, where every piece of work is checked by a second agent before it counts.
 
-**[Watch the two-minute walkthrough on YouTube](https://youtu.be/zr3xsmYQeAI)**
+[![Watch the kormi demo](https://img.youtube.com/vi/zr3xsmYQeAI/maxresdefault.jpg)](https://youtu.be/zr3xsmYQeAI)
 
-[![A goal moves through the company](docs/images/demo.gif)](https://youtu.be/zr3xsmYQeAI)
+Demo video (NeXora Technologies is the invented demo company).
+
+![A goal moves through the company](docs/images/demo.gif)
 
 *The video and the pictures were recorded in demo mode. The company, its customers and the answers are sample data.*
 
