@@ -249,7 +249,29 @@ class AIProvider(Base):
     role: Mapped[str] = mapped_column(String(10), default="both")
     position: Mapped[int] = mapped_column(Integer, default=0)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Dollars for a million tokens, typed in by the owner.
+    price_in: Mapped[float] = mapped_column(Float, default=0)
+    price_out: Mapped[float] = mapped_column(Float, default=0)
     changed_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+
+
+class Usage(Base):
+    """One question to an AI service."""
+
+    __tablename__ = "usage"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    task_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    agent: Mapped[str] = mapped_column(String(30))
+    role: Mapped[str] = mapped_column(String(10))
+    provider: Mapped[str] = mapped_column(String(60))
+    model: Mapped[str] = mapped_column(String(120))
+    tokens_in: Mapped[int] = mapped_column(Integer, default=0)
+    tokens_out: Mapped[int] = mapped_column(Integer, default=0)
+    cost: Mapped[float] = mapped_column(Float, default=0)
+    seconds: Mapped[float] = mapped_column(Float, default=0)
+    ok: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
 
 
 class MoneyEntry(Base):
@@ -367,6 +389,7 @@ ADDED = {
     "leads": {"phone": "VARCHAR(60) NOT NULL DEFAULT ''", "website": "VARCHAR(300) NOT NULL DEFAULT ''",
               "address": "VARCHAR(300) NOT NULL DEFAULT ''", "place_id": "VARCHAR(40) NOT NULL DEFAULT ''"},
     "emails": {"ticket_id": "INTEGER"},
+    "ai_providers": {"price_in": "FLOAT NOT NULL DEFAULT 0", "price_out": "FLOAT NOT NULL DEFAULT 0"},
     "runs": {"routine": "VARCHAR(80) NOT NULL DEFAULT ''"},
 }
 

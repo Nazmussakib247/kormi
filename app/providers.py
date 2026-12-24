@@ -19,7 +19,21 @@ PRESETS = [
 ]
 
 
+class Answer(str):
+    """The text of an answer, together with how many tokens it took."""
+
+    tokens_in = tokens_out = 0
+
+    @classmethod
+    def of(cls, text, tokens_in, tokens_out):
+        answer = cls(text or "")
+        answer.tokens_in, answer.tokens_out = tokens_in or 0, tokens_out or 0
+        return answer
+
+
 class OpenAICompatible:
+    price_in = price_out = 0.0
+
     def __init__(self, client, name, url, key, model):
         self.client, self.name, self.url, self.key, self.model = client, name, url.rstrip("/"), key, model
         self.json_mode = True
@@ -37,7 +51,9 @@ class OpenAICompatible:
             self.json_mode = False
             return self.complete(system, prompt)
         response.raise_for_status()
-        return response.json()["choices"][0]["message"]["content"]
+        data = response.json()
+        used = data.get("usage") or {}
+        return Answer.of(data["choices"][0]["message"]["content"], used.get("prompt_tokens"), used.get("completion_tokens"))
 
     def models(self):
         response = self.client.get(f"{self.url}/models", headers=self.headers())
@@ -55,7 +71,9 @@ class Anthropic(OpenAICompatible):
             "model": self.model, "max_tokens": 8000, "system": system, "messages": [{"role": "user", "content": prompt}],
         })
         response.raise_for_status()
-        return "".join(part.get("text", "") for part in response.json()["content"])
+        data = response.json()
+        used = data.get("usage") or {}
+        return Answer.of("".join(part.get("text", "") for part in data["content"]), used.get("input_tokens"), used.get("output_tokens"))
 
     def models(self):
         response = self.client.get(f"{self.url}/models", headers=self.headers(), params={"limit": 200})
@@ -74,8 +92,12 @@ class Gemini(OpenAICompatible):
             "generationConfig": {"responseMimeType": "application/json"},
         })
         response.raise_for_status()
-        parts = response.json()["candidates"][0]["content"]["parts"]
-        return "".join(p.get("text", "") for p in parts if not p.get("thought"))
+        data = response.json()
+        used = data.get("usageMetadata") or {}
+        parts = data["candidates"][0]["content"]["parts"]
+        # Thinking is billed as output too.
+        out = (used.get("candidatesTokenCount") or 0) + (used.get("thoughtsTokenCount") or 0)
+        return Answer.of("".join(p.get("text", "") for p in parts if not p.get("thought")), used.get("promptTokenCount"), out)
 
     def models(self):
         response = self.client.get(f"{self.url}/models", headers=self.headers(), params={"pageSize": 200})
@@ -87,8 +109,10 @@ class Gemini(OpenAICompatible):
 KINDS = {"openai": OpenAICompatible, "anthropic": Anthropic, "gemini": Gemini}
 
 
-def connect(kind, name, url, key, model=""):
-    return KINDS[kind](httpx.Client(timeout=config.LLM_TIMEOUT), name, url, key, model)
+def connect(kind, name, url, key, model="", price_in=0.0, price_out=0.0):
+    found = KINDS[kind](httpx.Client(timeout=config.LLM_TIMEOUT), name, url, key, model)
+    found.price_in, found.price_out = price_in, price_out
+    return found
 
 
 def from_env():

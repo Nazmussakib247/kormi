@@ -52,6 +52,8 @@ class LLM:
         self.last_call = 0.0
         self.waiting = threading.Lock()
         self.saved, self.saved_version = [], None
+        # What the last question of each thread took, one entry for every try.
+        self.local = threading.local()
 
     @property
     def providers(self):
@@ -67,7 +69,7 @@ class LLM:
             version = [(r.id, r.changed_at) for r in rows]
             if version != self.saved_version:
                 self.saved = [
-                    (providers.connect(r.kind, r.name, r.url, unlock(r.key), r.model), r.role)
+                    (providers.connect(r.kind, r.name, r.url, unlock(r.key), r.model, r.price_in, r.price_out), r.role)
                     for r in rows if unlock(r.key) or not r.key
                 ]
                 self.saved_version = version
@@ -84,7 +86,24 @@ class LLM:
             shared.reverse()
         return chosen + shared + rest
 
+    @property
+    def calls(self):
+        return getattr(self.local, "calls", [])
+
+    def complete(self, provider, system, prompt):
+        started = time.monotonic()
+        call = {"provider": provider.name, "model": getattr(provider, "model", ""), "ok": False, "tokens_in": 0, "tokens_out": 0, "cost": 0.0, "seconds": 0.0}
+        self.local.calls.append(call)
+        try:
+            text = provider.complete(system, prompt)
+            call["tokens_in"], call["tokens_out"] = getattr(text, "tokens_in", 0), getattr(text, "tokens_out", 0)
+            call["cost"] = (call["tokens_in"] * getattr(provider, "price_in", 0) + call["tokens_out"] * getattr(provider, "price_out", 0)) / 1_000_000
+            return text, call
+        finally:
+            call["seconds"] = time.monotonic() - started
+
     def ask(self, role, system, prompt, shape, check=None):
+        self.local.calls = []
         schema = json.dumps(shape.model_json_schema(), ensure_ascii=False)
         system = f"{system}\n\nReply with one JSON object only, matching this schema:\n{schema}"
 
@@ -94,10 +113,12 @@ class LLM:
             for attempt in range(3):
                 try:
                     self.wait()
-                    result = shape.model_validate(parse_json(provider.complete(system, prompt + extra)))
+                    text, call = self.complete(provider, system, prompt + extra)
+                    result = shape.model_validate(parse_json(text))
                     problem = check(result) if check else None
                     if problem:
                         raise ValueError(problem)
+                    call["ok"] = True
                     return result
                 except httpx.HTTPStatusError as e:
                     code = e.response.status_code

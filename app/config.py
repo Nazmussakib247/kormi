@@ -66,6 +66,8 @@ MAX_TASKS = int(env("MAX_TASKS", "8"))
 MAX_REVISIONS = int(env("MAX_REVISIONS", "2"))
 MAX_CALLS_PER_RUN = int(env("MAX_CALLS_PER_RUN", "120"))
 MAX_STEPS = int(env("MAX_STEPS", "8"))
+# Stops everything for the rest of the day, so a mistake cannot empty an AI account.
+MAX_CALLS_PER_DAY = int(env("MAX_CALLS_PER_DAY", "1000"))
 PASS_SCORE = int(env("PASS_SCORE", "7"))
 MAX_EMAILS_PER_DAY = int(env("MAX_EMAILS_PER_DAY", "20"))
 EMAIL_GAP_DAYS = int(env("EMAIL_GAP_DAYS", "3"))

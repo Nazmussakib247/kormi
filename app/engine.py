@@ -12,7 +12,7 @@ from app import config, mailer, routines
 from app.agents import AGENTS, CEO, DEPARTMENTS, WORKERS
 from app.code_checks import broken_python, leaked_secret, python_blocks
 from app.books import InvoiceIn, at_a_glance, new_invoice
-from app.db import Email, Lead, Memory, Note, Place, Post, Run, Task, Ticket, ToolUse, get_company, now
+from app.db import Email, Lead, Memory, Note, Place, Post, Run, Task, Ticket, ToolUse, Usage, get_company, now
 from app.llm import LLMError
 from app.picture import Picture
 from app.places import whatsapp_number
@@ -128,17 +128,27 @@ class Engine:
             db.commit()
             return run.status == "running"
 
+    def calls_today(self, db):
+        return db.scalar(select(func.count()).select_from(Usage).where(Usage.created_at > now() - timedelta(days=1))) or 0
+
     def tasks(self, db, run_id):
         return db.scalars(select(Task).where(Task.run_id == run_id).order_by(Task.number)).all()
 
-    def ask(self, db, run, role, activity, system, prompt, shape, check=None):
+    def ask(self, db, run, role, activity, system, prompt, shape, check=None, agent=CEO, task_id=None):
         if run.calls >= config.MAX_CALLS_PER_RUN:
             raise LLMError(f"this run reached its limit of {config.MAX_CALLS_PER_RUN} AI calls")
+        if not run.demo and self.calls_today(db) >= config.MAX_CALLS_PER_DAY:
+            raise LLMError(f"the limit of {config.MAX_CALLS_PER_DAY} AI calls for one day is reached")
         run.calls += 1
         run.activity = activity
         db.commit()
         llm = self.llm.for_run(run) if hasattr(self.llm, "for_run") else self.llm
-        answer = llm.ask(role, system, prompt, shape, check)
+        try:
+            answer = llm.ask(role, system, prompt, shape, check)
+        finally:
+            for call in getattr(llm, "calls", []):
+                db.add(Usage(run_id=run.id, task_id=task_id, agent=agent, role=role, **call))
+            db.commit()
         # The owner may have pressed Stop while the model was thinking.
         db.refresh(run)
         if run.status == "stopped":
@@ -195,7 +205,7 @@ class Engine:
             left = config.MAX_STEPS - len(uses)
             text += "\n\nFinish now." if last else f"\n\nYou may use up to {left} more tools. What is your next step?"
 
-            step = self.ask(db, run, role, activity, system, text, shape, valid)
+            step = self.ask(db, run, role, activity, system, text, shape, valid, agent.key, task.id)
             if not step.tool:
                 return step.final
             if any(u.tool == step.tool and u.arguments == step.arguments for u in uses):

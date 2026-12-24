@@ -14,6 +14,7 @@ from app.engine import Review
 from app.keys import lock, unlock
 from app.llm import parse_json
 from app.picture import Picture, draw
+from app.results import results
 
 
 class PaymentIn(BaseModel):
@@ -49,6 +50,8 @@ class ProviderIn(BaseModel):
     model: str = Field(min_length=1, max_length=120)
     role: Literal["both", "worker", "reviewer"] = "both"
     active: bool = True
+    price_in: float = Field(default=0, ge=0, le=10000)
+    price_out: float = Field(default=0, ge=0, le=10000)
 
 
 class ModelsIn(BaseModel):
@@ -219,6 +222,10 @@ def build(database, office):
         db.delete(find(db, Post, post_id))
         db.commit()
 
+    @api.get("/results")
+    def show_results(days: int = Query(default=30, ge=1, le=365), db=Depends(database), place=Depends(office)):
+        return results(db, place.llm.demo, days)
+
     @api.get("/connections")
     def connections(db=Depends(database)):
         return {"telegram": telegram.state(db)}
@@ -280,6 +287,7 @@ def build(database, office):
 
     def public(p):
         return {"id": p.id, "name": p.name, "kind": p.kind, "url": p.url, "model": p.model, "role": p.role, "active": p.active,
+                "price_in": p.price_in, "price_out": p.price_out,
                 "has_key": bool(p.key), "key_works": bool(unlock(p.key)) or not p.key}
 
     @api.get("/ai")
