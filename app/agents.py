@@ -12,6 +12,7 @@ class Agent:
     department: str = ""
     sees_leads: bool = False
     must_calculate: bool = False
+    uses_map: bool = False
 
 
 @dataclass(frozen=True)
@@ -86,14 +87,17 @@ DEPARTMENTS = [
          "Has one clear next step"),
         (
             Agent("sales_manager", "Sales manager", "Set sales targets, pipelines and proposals, and coach the sales team.", "cmo"),
-            Agent("territory_manager", "Territory manager", "Plan sales for one area: who to visit, in which order and why.", "sales_manager"),
-            Agent("lead_generator", "Lead generation", "Score the leads in the list for fit, say why, and define who to look for next.", "sales_manager",
-                  ("Every score is backed by that lead's record", "Missing information is named and not guessed", "Weak leads get low scores"),
-                  ("score_lead",)),
-            Agent("sales_executive", "Sales executive", "Write outreach emails, follow-ups and answers to objections.", "compliance_officer",
-                  ("Each email is about that one lead and not a mass mail", "Short, polite and with one clear question"), ("send_email",)),
+            Agent("territory_manager", "Territory manager", "Plan sales for one area: who to visit, in which order and why.", "sales_manager", uses_map=True),
+            Agent("lead_generator", "Lead generation", "Find businesses on the map by kind and town, add the ones that fit as leads, and score leads with a reason.", "sales_manager",
+                  ("Every score is backed by that lead's record", "Missing information is named and not guessed", "Weak leads get low scores",
+                   "A business without a website on the map is described as such, not as having no website"),
+                  ("score_lead", "add_lead"), uses_map=True),
+            Agent("sales_executive", "Sales executive", "Write outreach emails, WhatsApp messages, follow-ups and answers to objections.", "compliance_officer",
+                  ("Each email or message is about that one lead and not a mass mail", "Short, polite and with one clear question"),
+                  ("send_email", "write_message")),
             Agent("key_account_manager", "Key account manager", "Look after existing customers: check-ins, renewals and growth plans.", "sales_manager",
-                  ("Treats the customer as someone we already know, using only what the record says",), ("send_email",)),
+                  ("Treats the customer as someone we already know, using only what the record says",),
+                  ("send_email", "write_message")),
         ),
         sees_leads=True,
     ),
@@ -212,7 +216,7 @@ def build():
         for a in d.agents:
             agents[a.key] = Agent(
                 a.key, a.name, a.job, a.reviewer, a.checks + d.checks, a.actions, d.name,
-                a.sees_leads or d.sees_leads, a.must_calculate or d.must_calculate,
+                a.sees_leads or d.sees_leads, a.must_calculate or d.must_calculate, a.uses_map,
             )
     return agents
 

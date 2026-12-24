@@ -15,10 +15,10 @@ const RUN_STATE = {
 const EMAIL_STATE = { queued: "Waiting to be sent", sending: "Sending", sent: "Sent", failed: "Not sent", not_sent: "Not sent" };
 const TOOL_NAMES = {
   calculator: "used the calculator", search_memory: "searched the memory", read_task: "read another file",
-  list_leads: "looked through the leads", remember: "noted a lesson",
+  list_leads: "looked through the leads", remember: "noted a lesson", find_businesses: "searched the map",
 };
 const IDEAS = [
-  "Find small shops that need a website and prepare a first offer for them",
+  "Find dental clinics in Khulna that show no website on the map, and prepare an offer for them",
   "Plan a booking website for a dental clinic, with scope, design, test plan and cost",
   "Prepare a job post, interview questions and salary budget for a junior developer",
 ];
@@ -139,7 +139,7 @@ async function refresh() {
 function buildOffice() {
   const { departments, company, app } = state.overview;
   const rooms = departments.map((d) => h("button", { className: "room", id: `room-${d.key}`, onclick: () => showDepartment(d) },
-    h("span", {}, d.name),
+    h("span", {}, d.name, testedLine(d)),
     h("span", { className: "desk" }, d.agents.map((key) => {
       const el = face(key, d.key);
       el.dataset.agent = key;
@@ -159,6 +159,12 @@ function buildOffice() {
     h("section", { className: "scene dark" }, h("div", { className: "scene-inner" },
       h("div", { className: "status", id: "status" }), state.building, h("div", { className: "feed", id: "feed", tabIndex: 0 }))),
     h("div", { className: "content", id: "below" }));
+}
+
+function testedLine(d) {
+  const results = d.agents.map((key) => state.overview.exams[key]).filter(Boolean);
+  if (!results.length) return null;
+  return h("small", {}, `${results.filter((r) => r.passed).length} of ${d.agents.length} passed the test`);
 }
 
 function drawOffice() {
@@ -285,6 +291,7 @@ function toolDetail(use) {
   if (!use.ok) return ", but it did not work and is trying again";
   if (use.tool === "calculator") return `: ${use.result}`;
   if (use.tool === "remember") return `: ${use.arguments.text}`;
+  if (use.tool === "find_businesses") return ` for ${use.arguments.kind} in ${use.arguments.place}${use.result.startsWith("{") ? `, ${JSON.parse(use.result).total} found` : ""}`;
   if (use.tool === "search_memory") return ` for "${use.arguments.query}"`;
   return "";
 }
@@ -356,9 +363,18 @@ dialog.addEventListener("click", (e) => { if (e.target === dialog) closeDialog()
 function showDepartment(d) {
   openDialog(d.name, true, h("div", { className: "scroll padded" },
     d.agents.map((key) => h("div", { className: "person" }, faceOf(key), h("h3", {}, agentName(key)), h("p", {}, agent(key).job),
-      h("p", { className: "hint" }, agent(key).reviewer === "owner" ? "Reports to you" : `Checked by ${agentName(agent(key).reviewer)}`))),
+      h("div", {}, h("p", { className: "hint" }, agent(key).reviewer === "owner" ? "Reports to you" : `Checked by ${agentName(agent(key).reviewer)}`), examView(key)))),
     d.people.map((name) => h("div", { className: "person" }, h("div", { className: "nobody" }), h("h3", {}, name),
       h("p", { className: "hint" }, "Stays with a person. An agent can only write the plan or the work order.")))));
+}
+
+function examView(key) {
+  const exam = state.overview.exams[key];
+  if (!exam) return h("p", { className: "exam" }, "Not tested with a real task yet");
+  const score = exam.score ? `, ${exam.score}/10` : "";
+  if (exam.passed) return h("p", { className: "exam passed" }, `Passed its test${score}`);
+  return h("details", { className: "exam failed" }, h("summary", {}, `Failed its test${score}`),
+    exam.problems.map((p) => h("p", {}, p)), h("p", {}, exam.feedback));
 }
 
 function showFile(id) {
@@ -380,6 +396,8 @@ function documentView(task, run) {
   if (!out) return h("div", { className: "document" }, pair, h("p", { className: "hint" }, task.brief), h("p", {}, "Nothing written yet."));
   const drafts = out.actions.filter((a) => a.type === "send_email");
   const scores = out.actions.filter((a) => a.type === "score_lead");
+  const messages = out.actions.filter((a) => a.type === "write_message");
+  const added = out.actions.filter((a) => a.type === "add_lead");
   const leadName = (id) => run.leads[id]?.company || run.leads[id]?.person || "Deleted lead";
   const mails = task.emails.length
     ? task.emails.map((m) => mailView(m.to_address, m.subject, m.body, `${EMAIL_STATE[m.status]}${m.detail ? `. ${m.detail}` : ""}`))
@@ -388,6 +406,10 @@ function documentView(task, run) {
     h("p", { className: "hint" }, task.brief),
     markdown(out.document),
     mails.length > 0 && h("div", { className: "extra" }, h("h3", {}, "Emails"), mails),
+    messages.length > 0 && h("div", { className: "extra" }, h("h3", {}, "WhatsApp messages"), messages.map((a) => messageView(a, run.leads[a.lead_id], task))),
+    added.length > 0 && h("div", { className: "extra" }, h("h3", {}, "New leads from the map"),
+      h("table", {}, h("tbody", {}, added.map((a) => h("tr", {}, h("td", {}, run.places[a.place_id] || a.place_id), h("td", {}, h("b", {}, a.score)), h("td", {}, a.reason))))),
+      task.status === "approved" && h("p", { className: "hint" }, "They wait on the Leads page for you to accept.")),
     scores.length > 0 && h("div", { className: "extra" }, h("h3", {}, "Lead scores"),
       h("table", {}, h("tbody", {}, scores.map((a) => h("tr", {}, h("td", {}, leadName(a.lead_id)), h("td", {}, h("b", {}, a.score)), h("td", {}, a.reason)))))),
     out.assumptions.length > 0 && h("div", { className: "extra" }, h("h3", {}, "Assumptions"), h("ul", {}, out.assumptions.map((a) => h("li", {}, a)))));
@@ -408,6 +430,21 @@ function mailView(to, subject, body, status) {
         },
       }, "Copy")),
     h("p", { className: "hint" }, `To ${to}`), h("pre", {}, body), h("p", { className: "hint" }, status));
+}
+
+function messageView(action, lead, task) {
+  const ready = task.status === "approved" && lead?.whatsapp && !lead.do_not_contact;
+  return h("div", { className: "mail" },
+    h("strong", {}, lead ? lead.company || lead.person : "Deleted lead"),
+    h("p", { className: "hint" }, lead?.phone || ""),
+    h("pre", {}, action.body),
+    ready
+      ? h("div", { className: "row" },
+        h("a", { className: "button", href: `https://wa.me/${lead.whatsapp}?text=${encodeURIComponent(action.body)}`, target: "_blank", rel: "noopener" }, "Open in WhatsApp"),
+        lead.status !== "contacted" && h("button", {
+          onclick: (e) => act(e.target, async () => { await api("PATCH", `/leads/${action.lead_id}`, { contacted: true }); await refresh(); toast("Marked as contacted"); }),
+        }, "I sent it"))
+      : h("p", { className: "hint" }, task.status === "approved" ? "This lead cannot get a WhatsApp message." : "Draft"));
 }
 
 function decideBox(task) {
@@ -437,11 +474,72 @@ function input(name, label, props = {}) {
 async function showLeads() {
   const leads = await api("GET", "/leads");
   if (state.page !== "leads") return;
+  const found = leads.filter((l) => l.status === "found");
+  const list = leads.filter((l) => l.status !== "found");
   page.replaceChildren(h("div", { className: "content" },
     h("div", { className: "row spread" }, h("h1", {}, "Leads"),
-      h("div", { className: "row" }, h("button", { onclick: importDialog }, "Import a list"), h("button", { className: "main", onclick: addDialog }, "Add lead"))),
-    h("p", { className: "intro" }, "People who may become customers. They come from your public ", h("a", { href: "/contact", target: "_blank" }, "contact form"), " or from what you add here."),
-    leads.length === 0 ? h("p", {}, "No leads yet. Add one, or share your contact form.") : h("div", { className: "leads" }, leads.map(leadCard))));
+      h("div", { className: "row" },
+        h("button", { onclick: importDialog }, "Import a list"), h("button", { onclick: addDialog }, "Add lead"),
+        h("button", { className: "main", onclick: () => mapDialog().catch((e) => toast(e.message)) }, "Find on the map"))),
+    h("p", { className: "intro" }, "People who may become customers. They come from the map, from your public ", h("a", { href: "/contact", target: "_blank" }, "contact form"), " or from what you add here."),
+    found.length > 0 && h("section", { className: "block" }, h("h2", {}, "Found by your team"),
+      h("p", { className: "intro" }, "Nobody writes to these until you accept them."), h("div", { className: "leads" }, found.map(leadCard))),
+    list.length === 0 ? h("p", {}, "No leads yet. Search the map to find the first ones.") : h("div", { className: "leads" }, list.map(leadCard)),
+    leads.some((l) => l.place_id) && h("p", { className: "hint credit" }, "Map data © ", h("a", { href: "https://www.openstreetmap.org/copyright", target: "_blank", rel: "noopener" }, "OpenStreetMap contributors"))));
+}
+
+async function mapDialog() {
+  const { kinds } = await api("GET", "/map");
+  const kind = h("select", { id: "kind" }, kinds.map((k) => h("option", { value: k }, k[0].toUpperCase() + k.slice(1))));
+  const place = h("input", { id: "place", required: true, minLength: 2, placeholder: "Khulna" });
+  const results = h("div", { className: "results", role: "status" });
+  openDialog("Find on the map", true, h("div", { className: "scroll padded" },
+    h("form", {
+      onsubmit: (e) => {
+        e.preventDefault();
+        results.replaceChildren(h("p", { className: "hint" }, "Searching. A busy map server can take a minute."));
+        act(e.submitter, async () => {
+          try {
+            showResults(results, await api("POST", "/map/search", { kind: kind.value, place: place.value }));
+          } catch (error) {
+            results.replaceChildren(h("p", { className: "problem" }, error.message));
+          }
+        });
+      },
+    },
+    h("div", { className: "two" },
+      h("div", { className: "field" }, h("label", { htmlFor: "kind" }, "Kind of business"), kind),
+      h("div", { className: "field" }, h("label", { htmlFor: "place" }, "Town or area"), place)),
+    h("button", { className: "main" }, "Search")), results));
+}
+
+function showResults(box, places) {
+  if (!places.length) {
+    box.replaceChildren(h("p", {}, "The map lists none of these there. Try a bigger town or another kind."));
+    return;
+  }
+  const without = places.filter((p) => !p.website).length;
+  const form = h("form", {
+    onsubmit: (e) => {
+      e.preventDefault();
+      const chosen = new FormData(form).getAll("place");
+      if (!chosen.length) return toast("Tick at least one business.");
+      act(e.submitter, async () => {
+        const { added } = await api("POST", "/map/add", { place_ids: chosen });
+        closeDialog();
+        await showLeads();
+        toast(added === 1 ? "1 lead added" : `${added} leads added`);
+      });
+    },
+  },
+  h("p", {}, `${places.length} found. ${without} show no website on the map. Check before you say they have none, because the map can be out of date.`),
+  places.map((p) => h("label", { className: "place" },
+    h("input", { type: "checkbox", name: "place", value: p.id, disabled: p.is_lead }),
+    h("span", {}, h("b", {}, p.name), h("br"),
+      h("span", { className: "hint" }, [p.is_lead && "Already a lead", p.phone || "No phone number", p.address, p.website ? "Has a website" : "No website on the map"].filter(Boolean).join(". "))))),
+  h("p", { className: "hint" }, "Map data © OpenStreetMap contributors"),
+  h("button", { className: "main" }, "Add the ticked ones"));
+  box.replaceChildren(form);
 }
 
 function leadCard(lead) {
@@ -449,11 +547,13 @@ function leadCard(lead) {
   return h("article", { className: "lead" },
     h("div", { className: "row spread" }, h("h3", {}, lead.company || lead.person),
       lead.score !== null && h("span", { className: `score ${lead.score >= 60 ? "good" : ""}`, title: "Fit score out of 100" }, lead.score)),
-    h("p", { className: "hint" }, [lead.company && lead.person, lead.email].filter(Boolean).join(", ")),
+    h("p", { className: "hint" }, [lead.company && lead.person, lead.phone, lead.email, lead.address].filter(Boolean).join(", ")),
     h("div", { className: "grow" }, h("p", {}, lead.notes), lead.reason && h("p", { className: "hint" }, lead.reason)),
-    h("p", { className: "state" }, lead.do_not_contact ? "Do not contact" : { new: "New", good: "Good fit", weak: "Weak fit", contacted: "Contacted" }[lead.status]),
+    h("p", { className: "state" }, lead.do_not_contact ? "Do not contact" : { found: "Waiting for you", new: "New", good: "Good fit", weak: "Weak fit", contacted: "Contacted" }[lead.status]),
     h("div", { className: "row" },
-      h("button", { className: "plain", onclick: change(() => api("PATCH", `/leads/${lead.id}`, { do_not_contact: !lead.do_not_contact })) }, lead.do_not_contact ? "Allow contact" : "Do not contact"),
+      lead.place_id && h("a", { className: "map-link", href: `https://www.openstreetmap.org/${lead.place_id}`, target: "_blank", rel: "noopener" }, "See on the map"),
+      lead.status === "found" && h("button", { className: "main", onclick: change(() => api("PATCH", `/leads/${lead.id}`, { accepted: true })) }, "Accept"),
+      lead.status !== "found" && h("button", { className: "plain", onclick: change(() => api("PATCH", `/leads/${lead.id}`, { do_not_contact: !lead.do_not_contact })) }, lead.do_not_contact ? "Allow contact" : "Do not contact"),
       h("button", {
         className: "plain danger",
         onclick: (e) => {
@@ -471,13 +571,13 @@ function addDialog() {
       const data = Object.fromEntries(new FormData(e.target));
       act(e.submitter, async () => { await api("POST", "/leads", data); closeDialog(); await showLeads(); toast("Lead added"); });
     },
-  }, input("company", "Company"), input("person", "Person"), input("email", "Email", { type: "email" }),
+  }, input("company", "Company"), input("person", "Person"), input("email", "Email", { type: "email" }), input("phone", "Phone", { type: "tel" }),
   h("div", { className: "field" }, h("label", { htmlFor: "notes" }, "What you know about them"), h("textarea", { id: "notes", name: "notes" })),
   h("button", { className: "main" }, "Add lead")));
 }
 
 function importDialog() {
-  const csv = h("textarea", { id: "csv", rows: 8, placeholder: "company,person,email,notes\nRina Fashion,Rina,rina@example.com,Takes orders by phone" });
+  const csv = h("textarea", { id: "csv", rows: 8, placeholder: "company,person,email,phone,notes\nRina Fashion,Rina,rina@example.com,01700000000,Takes orders by phone" });
   openDialog("Import a list", true, h("form", {
     className: "scroll padded",
     onsubmit: (e) => {

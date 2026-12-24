@@ -28,7 +28,7 @@ class FakeLLM:
         answer = self.answers.pop(0)
         if isinstance(answer, Exception):
             raise answer
-        if isinstance(answer, (Work, Review)):
+        if isinstance(answer, (Work, Review)) and shape is not Review:
             answer = shape(final=answer)
         assert isinstance(answer, shape), f"expected {shape.__name__}, prepared {type(answer).__name__}"
         problem = check(answer) if check else None

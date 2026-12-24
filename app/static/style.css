@@ -84,6 +84,7 @@ header nav button[aria-current="page"] { color: #fff; background: #234563; }
 .room .face.took-part { opacity: 1; filter: none; }
 .room.busy .face.working { opacity: 1; filter: none; transform: translateY(-3px) scale(1.22); transform-origin: bottom; margin: 0 6px 0 4px; animation: nod 1.4s ease-in-out infinite; }
 @keyframes nod { 50% { transform: translateY(-6px) scale(1.22); } }
+.room small { display: block; font-weight: 450; font-size: 0.85em; opacity: 0.85; }
 .lobby { background: #17324c; grid-column: span 1; }
 .lobby.busy .count { background: var(--stop); color: #fff; }
 .count { align-self: flex-start; margin-bottom: 12px; padding: 3px 12px; border-radius: 99px; background: #27496a; color: #d4e0ea; font-weight: 600; }
@@ -178,6 +179,21 @@ th, td { text-align: left; padding: 8px 14px 8px 0; border-bottom: 1px solid var
 .person .face { width: 48px; height: 48px; grid-row: 1 / 4; }
 .nobody { width: 48px; height: 48px; grid-row: 1 / 4; border: 2px dashed #9aa9b8; border-radius: 50%; }
 
+.exam { font-size: 0.93rem; color: var(--soft); }
+.exam.passed { color: var(--go); font-weight: 620; }
+.exam.failed summary { color: var(--stop); font-weight: 620; cursor: pointer; }
+.exam p { margin-top: 4px; }
+
+.results { margin-top: 22px; }
+.results .problem { color: var(--stop); font-weight: 600; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.place { display: flex; gap: 14px; padding: 12px 0; border-top: 1px solid var(--line); font-weight: 400; cursor: pointer; }
+.place:first-of-type { margin-top: 14px; }
+.place input { width: 24px; height: 24px; flex-shrink: 0; accent-color: var(--go); }
+.place input:disabled { opacity: 0.4; }
+a.button { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 20px; border-radius: 999px; background: var(--go); color: #fff; font-weight: 640; text-decoration: none; }
+.map-link { font-weight: 600; margin-right: 6px; }
+.credit { margin-top: 18px; }
 .leads { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 14px; }
 .lead { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px 8px; display: flex; flex-direction: column; gap: 8px; }
 .lead .grow { flex: 1; overflow-wrap: anywhere; }
@@ -225,6 +241,7 @@ th, td { text-align: left; padding: 8px 14px 8px 0; border-bottom: 1px solid var
   .decision { grid-template-columns: auto 1fr; padding: 14px; }
   .decision button { grid-column: 1 / 3; margin-top: 8px; }
   .report { padding: 20px 18px 8px; }
+  .two { grid-template-columns: 1fr; gap: 0; }
   dialog, dialog.small { width: 100vw; max-width: none; max-height: 94dvh; margin: auto 0 0; border-radius: 18px 18px 0 0; }
   .top, .padded, .document, .decide { padding-left: 16px; padding-right: 16px; }
   .decide button { flex: 1 1 auto; }

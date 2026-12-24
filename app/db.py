@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, create_engine
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 from app import config
@@ -38,6 +38,11 @@ class Lead(Base):
     score: Mapped[int | None] = mapped_column(Integer, nullable=True)
     reason: Mapped[str] = mapped_column(Text, default="")
     do_not_contact: Mapped[bool] = mapped_column(Boolean, default=False)
+    phone: Mapped[str] = mapped_column(String(60), default="")
+    website: Mapped[str] = mapped_column(String(300), default="")
+    address: Mapped[str] = mapped_column(String(300), default="")
+    place_id: Mapped[str] = mapped_column(String(40), default="")
+    # The last time we wrote to them, by email or by phone.
     emailed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
@@ -127,6 +132,63 @@ class Memory(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
+class Place(Base):
+    """A business as the map describes it. Agents may add these as leads, but not change the facts."""
+
+    __tablename__ = "places"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(40))
+    name: Mapped[str] = mapped_column(String(160))
+    phone: Mapped[str] = mapped_column(String(60), default="")
+    email: Mapped[str] = mapped_column(String(200), default="")
+    website: Mapped[str] = mapped_column(String(300), default="")
+    address: Mapped[str] = mapped_column(String(300), default="")
+    lat: Mapped[float] = mapped_column(Float)
+    lon: Mapped[float] = mapped_column(Float)
+    found_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class MapSearch(Base):
+    __tablename__ = "map_searches"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(String(200), unique=True)
+    place_ids: Mapped[list] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class MapTown(Base):
+    __tablename__ = "map_towns"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), index=True)
+    size: Mapped[str] = mapped_column(String(20))
+    lat: Mapped[float] = mapped_column(Float)
+    lon: Mapped[float] = mapped_column(Float)
+
+
+class MapFile(Base):
+    """Set when a whole map file was read in. Searches then stay inside the app."""
+
+    __tablename__ = "map_files"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    places: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class ExamResult(Base):
+    """How an agent did on its exam task with a real model."""
+
+    __tablename__ = "exam_results"
+    agent: Mapped[str] = mapped_column(String(30), primary_key=True)
+    passed: Mapped[bool] = mapped_column(Boolean)
+    score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    problems: Mapped[list] = mapped_column(JSON, default=list)
+    feedback: Mapped[str] = mapped_column(Text, default="")
+    document: Mapped[str] = mapped_column(Text, default="")
+    calls: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
 class Email(Base):
     __tablename__ = "emails"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -141,11 +203,22 @@ class Email(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
+def add_missing_columns(engine):
+    """Databases made by an earlier version lack the newer lead columns."""
+    have = {c["name"] for c in inspect(engine).get_columns("leads")}
+    with engine.begin() as connection:
+        for column in ("phone", "website", "address", "place_id"):
+            if column not in have:
+                size = Lead.__table__.c[column].type.length
+                connection.execute(text(f"ALTER TABLE leads ADD COLUMN {column} VARCHAR({size}) NOT NULL DEFAULT ''"))
+
+
 def make_session_factory(url=None):
     url = url or config.DATABASE_URL
     args = {"check_same_thread": False, "timeout": 15} if url.startswith("sqlite") else {}
     engine = create_engine(url, connect_args=args, pool_pre_ping=True)
     Base.metadata.create_all(engine)
+    add_missing_columns(engine)
     return sessionmaker(engine, expire_on_commit=False)
 
 

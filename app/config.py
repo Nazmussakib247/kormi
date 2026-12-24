@@ -50,6 +50,14 @@ PASS_SCORE = int(env("PASS_SCORE", "7"))
 MAX_EMAILS_PER_DAY = int(env("MAX_EMAILS_PER_DAY", "20"))
 EMAIL_GAP_DAYS = int(env("EMAIL_GAP_DAYS", "3"))
 
+# Public map servers whose rules allow any project. The first one that answers is used.
+MAP_SERVERS = env(
+    "MAP_SERVERS",
+    "https://overpass.private.coffee/api/interpreter https://maps.vk.com/osm/tools/overpass/api/interpreter",
+).split()
+# The map servers like to know whom to write to when something goes wrong.
+MAP_CONTACT = env("MAP_CONTACT")
+
 SMTP_HOST = env("SMTP_HOST")
 SMTP_PORT = int(env("SMTP_PORT", "587"))
 SMTP_USER = env("SMTP_USER")

@@ -10,14 +10,16 @@ from sqlalchemy import func, select
 
 from app import config, mailer
 from app.agents import AGENTS, CEO, DEPARTMENTS, WORKERS
-from app.db import Email, Lead, Memory, Note, Run, Task, ToolUse, get_company, now
+from app.db import Email, Lead, Memory, Note, Place, Run, Task, ToolUse, get_company, now
 from app.llm import LLMError
+from app.places import whatsapp_number
 from app.tools import TOOLS, Context, label, tools_for, use
 
 log = logging.getLogger("kormi.engine")
 
 FINISHED = ("approved", "rejected", "skipped")
 MAX_EMAILS_PER_TASK = 10
+MAX_NEW_LEADS_PER_TASK = 20
 PLACEHOLDER = re.compile(r"\[[^\]\n]{2,40}\](?!\()|\{\{.*?\}\}|lorem ipsum", re.I)
 
 HOUSE_RULES = """Rules for everyone in the company:
@@ -40,12 +42,13 @@ class Plan(BaseModel):
 
 
 class Action(BaseModel):
-    type: Literal["score_lead", "send_email"]
-    lead_id: int
-    score: int | None = Field(default=None, ge=0, le=100, description="score_lead only")
-    reason: str = Field(default="", description="score_lead only")
+    type: Literal["score_lead", "add_lead", "send_email", "write_message"]
+    lead_id: int | None = Field(default=None, description="The lead, for every type except add_lead")
+    place_id: str = Field(default="", max_length=40, description="add_lead only: place_id from find_businesses")
+    score: int | None = Field(default=None, ge=0, le=100, description="score_lead and add_lead")
+    reason: str = Field(default="", description="score_lead and add_lead")
     subject: str = Field(default="", max_length=300, description="send_email only")
-    body: str = Field(default="", description="send_email only, plain text")
+    body: str = Field(default="", description="send_email and write_message, plain text. write_message is a short WhatsApp text the owner sends")
 
 
 class Work(BaseModel):
@@ -218,7 +221,8 @@ class Engine:
             f"{self.background(db, run)}\nLeads in the list: {leads}\n\n"
             f"Split this goal into 1 to {config.MAX_TASKS} tasks. Use only the agents the goal needs. "
             "Tasks are numbered from 1 in the order you write them, and depends_on may only name earlier numbers. "
-            "Sales can only write to leads that are in the list."
+            "Sales can only write to leads that are in the list and accepted by the owner. "
+            "lead_generator can find new businesses on the map. The owner accepts those later, so do not plan messages to them in the same goal."
         )
 
         def check(plan):
@@ -299,15 +303,34 @@ class Engine:
 
     def check_work(self, db, agent, work):
         """Rules that code can check. These do not depend on the reviewer's opinion."""
-        emailed = set()
+        emailed, added, messaged = set(), set(), set()
         for action in work.actions:
             if action.type not in agent.actions:
                 return f"{agent.name} may not use the action {action.type}"
-            lead = db.get(Lead, action.lead_id)
+            if action.type in ("score_lead", "add_lead") and (action.score is None or not action.reason.strip()):
+                return f"{action.type} needs a score and a reason"
+            if action.type == "add_lead":
+                if db.get(Place, action.place_id) is None:
+                    return f"find_businesses never returned a place with id {action.place_id!r}"
+                if action.place_id in added or db.scalar(select(Lead.id).where(Lead.place_id == action.place_id)):
+                    return f"{action.place_id} is already a lead"
+                added.add(action.place_id)
+                continue
+            lead = db.get(Lead, action.lead_id) if action.lead_id is not None else None
             if lead is None:
                 return f"there is no lead with id {action.lead_id}"
-            if action.type == "score_lead" and (action.score is None or not action.reason):
-                return f"the score for lead {lead.id} needs a number and a reason"
+            if action.type == "write_message":
+                found = PLACEHOLDER.search(action.body)
+                if not 20 <= len(action.body.strip()) <= 700:
+                    return f"the message to lead {lead.id} must have 20 to 700 characters"
+                if found:
+                    return f"the message to lead {lead.id} still has the placeholder {found.group()!r}"
+                if lead.id in messaged:
+                    return f"lead {lead.id} has two messages, but only one is allowed"
+                blocked = why_not_message(lead)
+                if blocked:
+                    return f"lead {lead.id} cannot get a message: {blocked}"
+                messaged.add(lead.id)
             if action.type == "send_email":
                 if not action.subject.strip() or len(action.body.strip()) < 20:
                     return f"the email to lead {lead.id} needs a subject and a body"
@@ -322,8 +345,10 @@ class Engine:
                 if blocked:
                     return f"lead {lead.id} cannot be emailed: {blocked}"
                 emailed.add(lead.id)
-        if len(emailed) > MAX_EMAILS_PER_TASK:
-            return f"at most {MAX_EMAILS_PER_TASK} emails are allowed in one task"
+        if len(emailed) + len(messaged) > MAX_EMAILS_PER_TASK:
+            return f"at most {MAX_EMAILS_PER_TASK} emails and messages are allowed in one task"
+        if len(added) > MAX_NEW_LEADS_PER_TASK:
+            return f"at most {MAX_NEW_LEADS_PER_TASK} new leads are allowed in one task"
 
     def review(self, db, run, task):
         author, reviewer = AGENTS[task.agent], AGENTS[task.reviewer]
@@ -337,6 +362,12 @@ class Engine:
         )
         parts = [self.background(db, run), f"The task: {task.title}\n{task.brief}"]
         if task.output["actions"]:
+            places = db.scalars(select(Place).where(Place.id.in_([a["place_id"] for a in task.output["actions"] if a.get("place_id")]))).all()
+            if places:
+                parts.append("What the map says about the new leads:\n" + json.dumps([
+                    {"place_id": p.id, "name": p.name, "kind": p.kind, "phone": p.phone, "website_on_map": p.website, "address": p.address}
+                    for p in places
+                ], ensure_ascii=False))
             parts.append(f"Records of the leads in this work:\n{self.lead_records(db, task.output['actions'])}")
         used = db.scalars(select(ToolUse).where(ToolUse.task_id == task.id, ToolUse.role == "worker", ToolUse.version == task.version)).all()
         if used:
@@ -381,6 +412,11 @@ class Engine:
         for memory in db.scalars(select(Memory).where(Memory.task_id == task.id)):
             memory.active = True
         for action in task.output["actions"]:
+            if action["type"] == "add_lead":
+                place = db.get(Place, action["place_id"])
+                if place and not db.scalar(select(Lead.id).where(Lead.place_id == place.id)):
+                    db.add(lead_from_place(place, "found", action["score"], action["reason"]))
+                continue
             lead = db.get(Lead, action["lead_id"])
             if lead is None:
                 continue
@@ -389,7 +425,7 @@ class Engine:
                 lead.reason = action["reason"]
                 if lead.status in ("new", "good", "weak"):
                     lead.status = "good" if lead.score >= 60 else "weak"
-            else:
+            elif action["type"] == "send_email":
                 email = Email(
                     task_id=task.id, lead_id=lead.id, to_address=lead.email,
                     subject=action["subject"].strip(), body=action["body"].strip(),
@@ -418,7 +454,7 @@ class Engine:
         run.finished_at = now()
 
     def lead_records(self, db, actions):
-        ids = {a["lead_id"] for a in actions}
+        ids = {a["lead_id"] for a in actions if a["lead_id"] is not None}
         return json.dumps([
             {"id": l.id, "company": l.company, "person": l.person, "notes": l.notes[:600], "status": l.status,
              "score": l.score, "can_email": not why_not_email(l)}
@@ -429,14 +465,32 @@ class Engine:
         db.add(Note(run_id=task.run_id, task_id=task.id, author=author, kind=kind, text=text, score=score))
 
 
-def why_not_email(lead):
-    if not lead.email:
-        return "no email address"
+def lead_from_place(place, status, score=None, reason=""):
+    """The facts come from the map. An agent only adds its score and reason."""
+    website = f"Website on the map: {place.website}" if place.website else "No website on the map."
+    return Lead(
+        company=place.name, email=place.email, phone=place.phone, website=place.website, address=place.address,
+        place_id=place.id, notes=f"{place.kind.capitalize()} found on OpenStreetMap. {website}",
+        source="map", status=status, score=score, reason=reason,
+    )
+
+
+def why_not_contact(lead):
     if lead.do_not_contact:
         return "marked as do not contact"
+    if lead.status == "found":
+        return "the owner has not accepted this lead yet"
     if lead.emailed_at and now() - lead.emailed_at < timedelta(days=config.EMAIL_GAP_DAYS):
-        return f"already emailed in the last {config.EMAIL_GAP_DAYS} days"
+        return f"already contacted in the last {config.EMAIL_GAP_DAYS} days"
     return ""
+
+
+def why_not_email(lead):
+    return why_not_contact(lead) if lead.email else "no email address"
+
+
+def why_not_message(lead):
+    return why_not_contact(lead) if whatsapp_number(lead.phone) else "no mobile number"
 
 
 def owner_decision(db, engine, task, decision, feedback=""):

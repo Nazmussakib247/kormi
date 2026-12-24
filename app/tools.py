@@ -7,8 +7,9 @@ from decimal import ROUND_HALF_UP, Decimal
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import or_, select
 
+from app import places
 from app.agents import AGENTS
-from app.db import Lead, Memory, Run, Task
+from app.db import Lead, Memory, Run, Task, now
 
 RESULT_LIMIT = 10000
 MEMORIES_PER_TASK = 3
@@ -97,6 +98,12 @@ class ListLeadsIn(BaseModel):
     page: int = Field(default=1, ge=1, le=100)
 
 
+class FindBusinessesIn(BaseModel):
+    kind: str = Field(min_length=2, max_length=40)
+    place: str = Field(min_length=2, max_length=80)
+    page: int = Field(default=1, ge=1, le=10)
+
+
 def calculator(ctx, data):
     return f"{data.expression.strip()} = {calculate(data.expression)}"
 
@@ -137,7 +144,7 @@ def read_task(ctx, data):
 
 
 def list_leads(ctx, data):
-    from app.engine import why_not_email
+    from app.engine import why_not_email, why_not_message
 
     leads = select(Lead).order_by(Lead.score.desc().nulls_first(), Lead.id)
     if data.query:
@@ -149,10 +156,31 @@ def list_leads(ctx, data):
     return json.dumps({
         "leads": [
             {"id": l.id, "company": l.company, "person": l.person, "has_email": bool(l.email), "notes": l.notes[:300],
-             "status": l.status, "score": l.score, "can_email": not why_not_email(l)}
+             "status": l.status, "score": l.score, "website": l.website, "address": l.address,
+             "days_since_contact": (now() - l.emailed_at).days if l.emailed_at else None,
+             "can_email": not why_not_email(l), "can_message": not why_not_message(l)}
             for l in rows[:15]
         ],
         "more_pages": len(rows) > 15,
+    }, ensure_ascii=False)
+
+
+def find_businesses(ctx, data):
+    try:
+        found = places.search(ctx.db, data.kind, data.place)
+    except places.PlacesError as e:
+        raise ToolError(str(e))
+    if not found:
+        return "The map lists none of these there. That does not mean there are none."
+    known = set(ctx.db.scalars(select(Lead.place_id).where(Lead.place_id != "")))
+    rows = found[(data.page - 1) * 20:data.page * 20]
+    return json.dumps({
+        "total": len(found),
+        "businesses": [
+            {"place_id": p.id, "name": p.name, "phone": p.phone, "has_email": bool(p.email),
+             "website_on_map": p.website, "address": p.address, "already_a_lead": p.id in known}
+            for p in rows
+        ],
     }, ensure_ascii=False)
 
 
@@ -170,6 +198,9 @@ TOOLS = {t.name: t for t in [
     Tool(search_memory, SearchIn, 'Searches lessons and approved work from earlier goals. Arguments: {"query": "website price"}'),
     Tool(read_task, ReadTaskIn, 'Reads the full result of an approved task in this goal. Arguments: {"number": 2}'),
     Tool(list_leads, ListLeadsIn, 'Lists leads, 15 to a page. Arguments: {"query": "clinic", "page": 1}. Leave query empty for all'),
+    Tool(find_businesses, FindBusinessesIn,
+         'Finds real businesses on OpenStreetMap. Arguments: {"kind": "dentist", "place": "Khulna", "page": 1}. '
+         f'Kinds: {", ".join(places.KINDS)}'),
     Tool(remember, RememberIn, 'Saves a short lesson that will help with later goals. Arguments: {"text": "..."}'),
 ]}
 
@@ -178,6 +209,8 @@ def tools_for(agent, reviewing):
     names = ["calculator", "search_memory", "read_task"]
     if agent.sees_leads:
         names.append("list_leads")
+    if agent.uses_map:
+        names.append("find_businesses")
     if not reviewing:
         names.append("remember")
     return names

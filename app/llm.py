@@ -12,7 +12,11 @@ log = logging.getLogger("kormi.llm")
 
 
 class LLMError(Exception):
-    pass
+    """No answer. temporary is true when the service failed, and false when the model kept answering badly."""
+
+    def __init__(self, message, temporary=False):
+        super().__init__(message)
+        self.temporary = temporary
 
 
 def parse_json(text):
@@ -94,7 +98,7 @@ class LLM:
         schema = json.dumps(shape.model_json_schema(), ensure_ascii=False)
         system = f"{system}\n\nReply with one JSON object only, matching this schema:\n{schema}"
 
-        last = "no AI provider is set up"
+        last, temporary = "no AI provider is set up", True
         for provider in order:
             extra = ""
             for attempt in range(3):
@@ -107,20 +111,20 @@ class LLM:
                     return result
                 except httpx.HTTPStatusError as e:
                     code = e.response.status_code
-                    last = f"{provider.name} answered with HTTP {code}"
+                    last, temporary = f"{provider.name} answered with HTTP {code}", True
                     log.warning(last)
                     if code != 429 and code < 500:
                         break
                     self.sleep(5 * (attempt + 1))
                 except httpx.HTTPError as e:
-                    last = f"{provider.name} could not be reached ({type(e).__name__})"
+                    last, temporary = f"{provider.name} could not be reached ({type(e).__name__})", True
                     log.warning(last)
                     self.sleep(3 * (attempt + 1))
                 except (ValidationError, ValueError, KeyError, IndexError, TypeError) as e:
-                    last = f"{provider.name} gave an answer that could not be used: {str(e)[:300]}"
+                    last, temporary = f"{provider.name} gave an answer that could not be used: {str(e)[:300]}", False
                     log.warning(last)
                     extra = f"\n\nYour previous answer was rejected: {str(e)[:600]}\nFix that and answer again."
-        raise LLMError(last)
+        raise LLMError(last, temporary)
 
     def wait(self):
         left = self.pause - (time.monotonic() - self.last_call)

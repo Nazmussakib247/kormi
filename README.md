@@ -21,6 +21,7 @@ Emails wait for the owner by default. The Company page has a switch that lets th
 | calculator | Works out sums exactly, without running code | Everyone. Finance, audit, payroll, the CFO and the data analyst must use it for figures |
 | search_memory | Finds lessons and approved work from earlier goals | Everyone |
 | read_task | Reads an approved result from the same goal | Everyone |
+| find_businesses | Finds real businesses on OpenStreetMap by kind and town | Lead generation and the territory manager |
 | list_leads | Searches the lead list | Sales, marketing, customer service and the CMO |
 | remember | Saves a short lesson | The agent doing the work |
 
@@ -63,13 +64,36 @@ Set `OWNER_PASSWORD` in `.env` first, then open http://localhost:8000. Without a
 
 Run the tests with `python -m pytest`.
 
+## Find real leads
+
+On the Leads page, press "Find on the map", pick a kind of business and a district. The lead generation agent uses the same search. What an agent finds waits on the Leads page until you accept it. The name, phone number and website always come from the map and never from the model.
+
+The free public map servers are often busy. To search without them, load the map of Bangladesh once:
+
+1. Download `bangladesh-latest.osm.pbf` from https://download.geofabrik.de/asia/bangladesh.html
+2. Run `pip install -r requirements-map.txt`
+3. Run `python -m app.map_data bangladesh-latest.osm.pbf`
+
+After that, smaller towns work too. Map data is from OpenStreetMap contributors, under the ODbL licence.
+
+## Test all 54 agents
+
+```
+python -m app.exam
+```
+
+Every agent gets one real task, such as a salary sheet or a contract line to check. Code checks the figures and facts it can check, and the reviewer model marks the rest. The exam needs an API key. If the free limit runs out, run the same command later and it goes on from there.
+
+`python -m app.exam --agent cfo` tests one agent again. `--show` prints the results. The office shows them too when you click a room.
+
 ## Put it online
 
 `render.yaml` sets up a free Render web service. Use a Neon Postgres database for `DATABASE_URL`, because the free Render disk is wiped on every restart.
 
 ## What it does not do
 
-- It does not search the internet for leads. Leads come from the public form at `/contact`, from a CSV file, or from what you type in.
+- It finds only businesses that are on OpenStreetMap. A business without a website there may still have one, so check first.
+- It does not send WhatsApp messages. It writes them and opens WhatsApp with the text ready, and you press send.
 - It does not post to social media, make phone calls or payments, or run and deploy code. The agents write these things and a person uses them.
 - Agents can be wrong. Two models reviewing each other catch many mistakes, but not all of them.
 

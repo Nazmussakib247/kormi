@@ -15,11 +15,11 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import config, mailer
+from app import config, mailer, places
 from app.agents import AGENTS, DEPARTMENTS
-from app.db import Email, Lead, Memory, Note, Run, Task, ToolUse, get_company, make_session_factory, now
+from app.db import Email, ExamResult, Lead, Memory, Note, Place, Run, Task, ToolUse, get_company, make_session_factory, now
 from app.demo import DemoLLM
-from app.engine import Engine, Worker, owner_decision
+from app.engine import Engine, Worker, lead_from_place, owner_decision
 from app.llm import LLM
 
 logging.basicConfig(level=logging.INFO)
@@ -60,11 +60,23 @@ class LeadIn(BaseModel):
     company: str = Field(default="", max_length=160)
     person: str = Field(default="", max_length=120)
     email: EmailStr | Literal[""] = ""
+    phone: str = Field(default="", max_length=60)
     notes: str = Field(default="", max_length=2000)
 
 
 class LeadChange(BaseModel):
-    do_not_contact: bool
+    do_not_contact: bool | None = None
+    accepted: Literal[True] | None = None
+    contacted: Literal[True] | None = None
+
+
+class MapSearchIn(BaseModel):
+    kind: str = Field(max_length=40)
+    place: str = Field(min_length=2, max_length=80)
+
+
+class MapAddIn(BaseModel):
+    place_ids: list[str] = Field(min_length=1, max_length=60)
 
 
 class ImportIn(BaseModel):
@@ -148,6 +160,10 @@ def create_app(sessions=None, llm=None, start_worker=True):
             "company": row(company),
             "agents": [{"key": a.key, "name": a.name, "job": a.job, "reviewer": a.reviewer} for a in AGENTS.values()],
             "departments": [{"key": d.key, "name": d.name, "agents": [a.key for a in d.agents], "people": d.people} for d in DEPARTMENTS],
+            "exams": {
+                e.agent: {"passed": e.passed, "score": e.score, "problems": e.problems, "feedback": e.feedback, "created_at": e.created_at}
+                for e in db.scalars(select(ExamResult))
+            },
             "runs": [
                 {"id": r.id, "goal": r.goal, "status": r.status, "waiting": dict(map(tuple, waiting)).get(r.id, 0)}
                 for r in runs
@@ -182,14 +198,14 @@ def create_app(sessions=None, llm=None, start_worker=True):
         reader = csv.DictReader(io.StringIO(data.text.strip()))
         columns = [(c or "").strip().lower() for c in reader.fieldnames or []]
         if not {"company", "person"} & set(columns):
-            raise HTTPException(422, "The first line must name the columns: company, person, email, notes.")
+            raise HTTPException(422, "The first line must name the columns: company, person, email, phone, notes.")
         reader.fieldnames = columns
         added, skipped = 0, []
         for line, item in enumerate(reader, 2):
             if line > 1001:
                 skipped.append("Only the first 1000 rows were read.")
                 break
-            values = {k: (item.get(k) or "").strip() for k in ("company", "person", "email", "notes")}
+            values = {k: (item.get(k) or "").strip() for k in ("company", "person", "email", "phone", "notes")}
             try:
                 lead = LeadIn(**values)
             except ValueError:
@@ -209,7 +225,12 @@ def create_app(sessions=None, llm=None, start_worker=True):
     @app.patch("/api/leads/{lead_id}", dependencies=signed_in)
     def change_lead(lead_id: int, data: LeadChange, db=Depends(database)):
         lead = get_or_404(db, Lead, lead_id)
-        lead.do_not_contact = data.do_not_contact
+        if data.do_not_contact is not None:
+            lead.do_not_contact = data.do_not_contact
+        if data.accepted and lead.status == "found":
+            lead.status = "new" if lead.score is None else "good" if lead.score >= 60 else "weak"
+        if data.contacted:
+            lead.status, lead.emailed_at = "contacted", now()
         db.commit()
         return row(lead)
 
@@ -227,6 +248,27 @@ def create_app(sessions=None, llm=None, start_worker=True):
     def forget(memory_id: int, db=Depends(database)):
         db.delete(get_or_404(db, Memory, memory_id))
         db.commit()
+
+    @app.get("/api/map", dependencies=signed_in)
+    def map_kinds():
+        return {"kinds": list(places.KINDS)}
+
+    @app.post("/api/map/search", dependencies=signed_in)
+    def search_map(data: MapSearchIn, db=Depends(database)):
+        try:
+            found = places.search(db, data.kind, data.place)
+        except places.PlacesError as e:
+            raise HTTPException(503 if "busy" in str(e) else 422, str(e))
+        known = set(db.scalars(select(Lead.place_id).where(Lead.place_id != "")))
+        return [{**row(p), "is_lead": p.id in known} for p in found]
+
+    @app.post("/api/map/add", dependencies=signed_in)
+    def add_from_map(data: MapAddIn, db=Depends(database)):
+        known = set(db.scalars(select(Lead.place_id).where(Lead.place_id != "")))
+        chosen = db.scalars(select(Place).where(Place.id.in_(set(data.place_ids) - known))).all()
+        db.add_all([lead_from_place(p, "new") for p in chosen])
+        db.commit()
+        return {"added": len(chosen)}
 
     # The public form on /contact. This is how strangers become leads.
     @app.post("/api/contact", dependencies=[Depends(RateLimit(60, 600))])
@@ -268,7 +310,7 @@ def create_app(sessions=None, llm=None, start_worker=True):
         emails = db.scalars(
             select(Email).join(Task, Task.id == Email.task_id).where(Task.run_id == run_id).order_by(Email.id)
         ).all()
-        wanted = {a["lead_id"] for t in tasks if t.output for a in t.output["actions"]}
+        wanted = {a["lead_id"] for t in tasks if t.output for a in t.output["actions"] if a["lead_id"] is not None}
         leads = db.scalars(select(Lead).where(Lead.id.in_(wanted))).all() if wanted else []
         return {
             **row(run),
@@ -279,7 +321,13 @@ def create_app(sessions=None, llm=None, start_worker=True):
                  "emails": [row(e) for e in emails if e.task_id == t.id]}
                 for t in tasks
             ],
-            "leads": {l.id: {"company": l.company, "person": l.person, "email": l.email} for l in leads},
+            "leads": {
+                l.id: {"company": l.company, "person": l.person, "email": l.email, "phone": l.phone, "status": l.status,
+                       "whatsapp": places.whatsapp_number(l.phone), "do_not_contact": l.do_not_contact}
+                for l in leads
+            },
+            "places": {p.id: p.name for p in db.scalars(select(Place).where(Place.id.in_(
+                [a["place_id"] for t in tasks if t.output for a in t.output["actions"] if a.get("place_id")])))},
         }
 
     @app.post("/api/runs/{run_id}/stop", dependencies=signed_in)
