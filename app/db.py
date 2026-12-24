@@ -274,6 +274,25 @@ class Usage(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
 
 
+class PullRequest(Base):
+    """A change to the connected GitHub repository."""
+
+    __tablename__ = "pull_requests"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_id: Mapped[int] = mapped_column(Integer, index=True)
+    repo: Mapped[str] = mapped_column(String(200))
+    branch: Mapped[str] = mapped_column(String(100))
+    title: Mapped[str] = mapped_column(String(120))
+    body: Mapped[str] = mapped_column(Text)
+    files: Mapped[list] = mapped_column(JSON)
+    # queued, open, merged, closed, failed, not_sent
+    status: Mapped[str] = mapped_column(String(12), default="queued")
+    number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    url: Mapped[str] = mapped_column(String(300), default="")
+    detail: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
 class Document(Base):
     """A file with company knowledge. level says who may use it: public, team or management."""
 

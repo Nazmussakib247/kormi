@@ -7,7 +7,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import or_, select
 
-from app import books, documents, places, sandbox
+from app import books, documents, github, places, sandbox
 from app.agents import AGENTS
 from app.db import Lead, Memory, Run, Task, now
 
@@ -116,6 +116,15 @@ class ReadRecordsIn(BaseModel):
     table: str
     query: str = Field(default="", max_length=100)
     page: int = Field(default=1, ge=1, le=100)
+
+
+class ListCodeIn(BaseModel):
+    folder: str = Field(default="", max_length=200)
+
+
+class ReadCodeIn(BaseModel):
+    path: str = Field(min_length=1, max_length=200)
+    part: int = Field(default=1, ge=1, le=50)
 
 
 class RunCodeIn(BaseModel):
@@ -248,6 +257,35 @@ def run_code(ctx, data):
     return result
 
 
+def repository(ctx):
+    repo = github.connected(ctx.db)
+    if repo is None or ctx.run.demo:
+        raise ToolError("no GitHub repository is connected")
+    return repo
+
+
+def list_code(ctx, data):
+    folder = data.folder.strip("/")
+    files = repository(ctx).files()
+    inside = [p for p in files if (not folder or p.startswith(folder + "/")) and not github.closed(p)]
+    if not inside:
+        raise ToolError(f"there is no folder {folder}")
+    lines = [f"{p} ({files[p].get('size', 0)} bytes)" for p in inside[:200]]
+    if len(inside) > 200:
+        lines.append(f"{len(inside) - 200} more files. Give a folder to see fewer.")
+    return "\n".join(lines)
+
+
+def read_code(ctx, data):
+    if github.closed(data.path):
+        raise ToolError("this file may hold secrets, so it is closed")
+    text = repository(ctx).read(data.path)
+    parts = max(1, -(-len(text) // PART_SIZE))
+    if data.part > parts:
+        raise ToolError(f"{data.path} has only {parts} parts")
+    return f"{data.path}, part {data.part} of {parts}:\n{text[(data.part - 1) * PART_SIZE:data.part * PART_SIZE]}"
+
+
 def label(key):
     return "the owner" if key == "owner" else AGENTS[key].name if key in AGENTS else key
 
@@ -276,6 +314,8 @@ TOOLS = {t.name: t for t in [
     Tool(run_code, RunCodeIn,
          'Runs plain Python and gives back what it prints. Arguments: {"code": "..."}. It has no files, network or installed packages, '
          'so test functions with assert and print'),
+    Tool(list_code, ListCodeIn, 'Lists the files of the company\'s GitHub repository. Arguments: {"folder": ""}. Leave folder empty for everything'),
+    Tool(read_code, ReadCodeIn, 'Reads one file of the GitHub repository. Arguments: {"path": "app/main.py", "part": 1}'),
     Tool(remember, RememberIn, 'Saves a short lesson that will help with later goals. Arguments: {"text": "..."}'),
 ]}
 
@@ -290,6 +330,8 @@ def tools_for(agent, reviewing):
         names.append("read_records")
     if agent.runs_code:
         names.append("run_code")
+    if agent.reads_code:
+        names += ["list_code", "read_code"]
     if agent.uses_map:
         names.append("find_businesses")
     if not reviewing:
@@ -315,5 +357,5 @@ def use(ctx, name, arguments):
     except ValidationError as e:
         first = e.errors()[0]
         return f"Error: {'.'.join(map(str, first['loc']))}: {first['msg']}", False
-    except ToolError as e:
+    except (ToolError, github.GitHubError) as e:
         return f"Error: {e}", False

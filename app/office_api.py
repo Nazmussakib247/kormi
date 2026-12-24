@@ -8,8 +8,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, EmailStr, Field, ValidationError
 from sqlalchemy import func, select
 
-from app import books, config, providers, routines, settings, telegram
-from app.db import AIProvider, Email, Invoice, MoneyEntry, Post, Routine, Run, Ticket, get_company, now
+from app import books, config, github, providers, routines, settings, telegram
+from app.db import AIProvider, Email, Invoice, MoneyEntry, Post, PullRequest, Routine, Run, Ticket, get_company, now
 from app.engine import Review
 from app.keys import lock, unlock
 from app.llm import parse_json
@@ -59,6 +59,11 @@ class ModelsIn(BaseModel):
     url: str = Field(pattern=r"^https?://", max_length=300)
     key: str = Field(default="", max_length=600)
     provider_id: int | None = None
+
+
+class RepoIn(BaseModel):
+    token: str = Field(min_length=10, max_length=300)
+    repo: str = Field(min_length=3, max_length=200)
 
 
 class TokenIn(BaseModel):
@@ -228,7 +233,7 @@ def build(database, office):
 
     @api.get("/connections")
     def connections(db=Depends(database)):
-        return {"telegram": telegram.state(db)}
+        return {"telegram": telegram.state(db), "github": github.state(db)}
 
     @api.put("/telegram")
     def connect_telegram(data: TokenIn, db=Depends(database)):
@@ -242,6 +247,42 @@ def build(database, office):
     def disconnect_telegram(db=Depends(database)):
         settings.drop(db, *telegram.KEYS)
         db.commit()
+
+    @api.put("/github")
+    def connect_github(data: RepoIn, db=Depends(database)):
+        try:
+            files = github.connect(db, data.token.strip(), data.repo)
+        except github.GitHubError as e:
+            raise HTTPException(422, str(e))
+        return {**github.state(db), "files": files}
+
+    @api.delete("/github", status_code=204)
+    def disconnect_github(db=Depends(database)):
+        settings.drop(db, *github.KEYS)
+        db.commit()
+
+    @api.get("/pulls")
+    def list_pulls(db=Depends(database)):
+        return db.scalars(select(PullRequest).order_by(PullRequest.id.desc()).limit(100)).all()
+
+    @api.post("/pulls/{pull_id}/refresh")
+    def refresh_pull(pull_id: int, db=Depends(database)):
+        item = find(db, PullRequest, pull_id)
+        try:
+            github.refresh(db, item)
+        except github.GitHubError as e:
+            raise HTTPException(502, str(e))
+        return item
+
+    @api.post("/pulls/{pull_id}/retry")
+    def retry_pull(pull_id: int, db=Depends(database), place=Depends(office)):
+        item = find(db, PullRequest, pull_id)
+        if item.status != "failed":
+            raise HTTPException(409, "Only a failed one can be tried again.")
+        item.status, item.detail = "queued", ""
+        db.commit()
+        place.worker.wake.set()
+        return item
 
     @api.get("/routines")
     def list_routines(db=Depends(database)):

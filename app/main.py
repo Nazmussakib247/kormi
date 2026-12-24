@@ -17,7 +17,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from app import config, files_api, mailer, office_api, places, routines
 from app.agents import AGENTS, DEPARTMENTS
-from app.db import Email, ExamResult, Lead, Memory, Note, Place, Run, Task, Ticket, ToolUse, get_company, make_session_factory, now
+from app.db import Email, ExamResult, Lead, Memory, Note, Place, PullRequest, Run, Task, Ticket, ToolUse, get_company, make_session_factory, now
 from app.demo import DemoLLM
 from app.engine import lead_from_place, owner_decision
 from app.guests import ALLOWED, Guests, Office
@@ -350,6 +350,7 @@ def create_app(sessions=None, llm=None, start_worker=True):
         emails = db.scalars(
             select(Email).join(Task, Task.id == Email.task_id).where(Task.run_id == run_id).order_by(Email.id)
         ).all()
+        pulls = db.scalars(select(PullRequest).where(PullRequest.task_id.in_([t.id for t in tasks])).order_by(PullRequest.id)).all()
         wanted = {a["lead_id"] for t in tasks if t.output for a in t.output["actions"] if a["lead_id"] is not None}
         leads = db.scalars(select(Lead).where(Lead.id.in_(wanted))).all() if wanted else []
         return {
@@ -358,7 +359,8 @@ def create_app(sessions=None, llm=None, start_worker=True):
             "tasks": [
                 {**row(t), "notes": [row(n) for n in notes if n.task_id == t.id],
                  "tools": [row(u) for u in uses if u.task_id == t.id],
-                 "emails": [row(e) for e in emails if e.task_id == t.id]}
+                 "emails": [row(e) for e in emails if e.task_id == t.id],
+                 "pulls": [row(p) for p in pulls if p.task_id == t.id]}
                 for t in tasks
             ],
             "leads": {

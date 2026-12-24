@@ -8,7 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
-from app import config, documents, mailer, routines, usage
+from app import config, documents, github, mailer, routines, usage
 from app.agents import AGENTS, CEO, DEPARTMENTS, WORKERS
 from app.code_checks import broken_python, leaked_secret, python_blocks
 from app.books import InvoiceIn, at_a_glance, new_invoice
@@ -46,7 +46,7 @@ class Plan(BaseModel):
 
 
 class Action(BaseModel):
-    type: Literal["score_lead", "add_lead", "send_email", "write_message", "reply_ticket", "make_invoice", "publish_post"]
+    type: Literal["score_lead", "add_lead", "send_email", "write_message", "reply_ticket", "make_invoice", "publish_post", "open_pull_request"]
     lead_id: int | None = Field(default=None, description="The lead, for score_lead, send_email and write_message")
     ticket_id: int | None = Field(default=None, description="reply_ticket only")
     place_id: str = Field(default="", max_length=40, description="add_lead only: place_id from find_businesses")
@@ -55,6 +55,7 @@ class Action(BaseModel):
     subject: str = Field(default="", max_length=300, description="send_email only")
     body: str = Field(default="", description="Plain text for send_email, write_message (a short WhatsApp text the owner sends), reply_ticket and publish_post")
     picture: Picture | None = Field(default=None, description="publish_post only, a square picture with a few words")
+    pull: github.Pull | None = Field(default=None, description="open_pull_request only, a change to the GitHub repository. The owner merges it")
     invoice: InvoiceIn | None = Field(default=None, description="make_invoice only. The app works out the total")
 
 
@@ -124,6 +125,9 @@ class Engine:
                     return False
                 run.status = "paused"
                 run.error = f"The AI service did not give a usable answer: {e}"
+            except github.GitHubError as e:
+                db.rollback()
+                run.status, run.error = "paused", str(e)
             run.activity = ""
             db.commit()
             return run.status == "running"
@@ -188,7 +192,8 @@ class Engine:
                 if problem:
                     return problem
                 tried = any(u.tool == "run_code" for u in uses)
-                if role == "worker" and agent.key == "software_engineer" and not tried and not last and any("def " in b for b in python_blocks(document)):
+                code = [*python_blocks(document), *(python_files(step.final) if role == "worker" else [])]
+                if role == "worker" and agent.key == "software_engineer" and not tried and not last and any("def " in b for b in code):
                     return "try your functions with run_code before you finish"
 
             text = prompt
@@ -316,6 +321,10 @@ class Engine:
                 "Company documents you can search: " + ", ".join(d.name for d in readable)[:1500]
                 + "\nPut the source mark after what you take from them, like [Leave policy, page 2]. Only in the document, never in an email, message, reply or post."
             )
+        repo = github.connected(db) if agent.reads_code and not run.demo else None
+        if repo:
+            parts.append(f"The company's GitHub repository is {repo.name}. Look with list_code and read_code before you say anything about the code."
+                         + (" Read a file before you change it, and keep the change small. Say in the pull request what was not tested." if "open_pull_request" in agent.actions else ""))
         remembered = self.memories(db, run, agent)
         if remembered:
             parts.append(f"What you remember from earlier work:\n{remembered}")
@@ -350,7 +359,7 @@ class Engine:
         for action in work.actions:
             if action.type not in agent.actions:
                 return f"{agent.name} may not use the action {action.type}"
-            if action.type in ("reply_ticket", "make_invoice", "publish_post"):
+            if action.type in ("reply_ticket", "make_invoice", "publish_post", "open_pull_request"):
                 problem = self.check_office_action(db, action, replied)
                 if problem:
                     return problem
@@ -404,6 +413,8 @@ class Engine:
         found = PLACEHOLDER.search(action.body)
         if found:
             return f"the text for {action.type} still has the placeholder {found.group()!r}"
+        if action.type == "open_pull_request":
+            return github.check(db, action.pull) if action.pull else "open_pull_request needs the pull"
         if action.type == "make_invoice":
             return "" if action.invoice else "make_invoice needs the invoice"
         if action.type == "publish_post":
@@ -448,7 +459,7 @@ class Engine:
         if notes:
             parts.append("If you approve, the author will also remember this for later goals. It must be true and useful:\n"
                          + "\n".join(f"- {n}" for n in notes))
-        parts.append(f"The work to review:\n{json.dumps(task.output, ensure_ascii=False)[:20000]}")
+        parts.append(f"The work to review:\n{json.dumps(task.output, ensure_ascii=False)[:40000]}")
         review = self.think(
             db, run, task, reviewer, "reviewer", f"{reviewer.name} is reviewing: {task.title}"[:200],
             system, "\n\n".join(parts), ReviewStep,
@@ -467,7 +478,9 @@ class Engine:
 
         self.note(db, task, reviewer.key, "approved", review.feedback, review.score)
         going_out = [a["type"] for a in task.output["actions"] if a["type"] in ("send_email", "reply_ticket")]
-        if going_out and not get_company(db).auto_send:
+        if any(a["type"] == "open_pull_request" for a in task.output["actions"]):
+            self.ask_owner(db, task, f"A code change is approved by {reviewer.name} and ready for GitHub.")
+        elif going_out and not get_company(db).auto_send:
             word = "email" if "send_email" in going_out else "reply"
             count = f"1 {word} is" if len(going_out) == 1 else f"{len(going_out)} {'emails' if word == 'email' else 'replies'} are"
             self.ask_owner(db, task, f"{count} approved by {reviewer.name} and ready to send.")
@@ -492,6 +505,9 @@ class Engine:
                 continue
             if action["type"] == "make_invoice":
                 new_invoice(db, InvoiceIn.model_validate(action["invoice"]), task_id=task.id)
+                continue
+            if action["type"] == "open_pull_request":
+                github.propose(db, task.id, action["pull"], db.get(Run, task.run_id).demo)
                 continue
             if action["type"] == "publish_post":
                 db.add(Post(task_id=task.id, author=task.agent, text=action["body"].strip(), picture=action["picture"]))
@@ -552,6 +568,14 @@ class Engine:
 
     def note(self, db, task, author, kind, text, score=None):
         db.add(Note(run_id=task.run_id, task_id=task.id, author=author, kind=kind, text=text, score=score))
+
+
+def python_files(work):
+    """The Python an agent wants to put into the repository."""
+    for action in work.actions:
+        for f in action.pull.files if action.pull else []:
+            if f.path.endswith(".py"):
+                yield f.content or "\n".join(e.replace for e in f.edits)
 
 
 def lead_from_place(place, status, score=None, reason=""):
@@ -676,6 +700,7 @@ class Worker(threading.Thread):
             try:
                 if self.sends:
                     send_queued_emails(self.sessions)
+                    github.open_queued(self.sessions)
                 if not getattr(self.engine.llm, "demo", False):
                     routines.start_due(self.sessions)
                 with self.sessions() as db:

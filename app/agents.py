@@ -18,6 +18,8 @@ class Agent:
     runs_code: bool = False
     # May use documents that are only for management.
     private: bool = False
+    # May read the connected GitHub repository.
+    reads_code: bool = False
 
 
 @dataclass(frozen=True)
@@ -173,7 +175,7 @@ DEPARTMENTS = [
         (
             Agent("it_manager", "IT manager", "Plan IT systems, access, licences and service levels.", "cto"),
             Agent("software_engineer", "Software engineer", "Design solutions and write code or technical specifications.", "qa_manager",
-                  ("Code is complete and handles bad input", "User input is handled safely", "Says what was really run and what was not")),
+                  ("Code is complete and handles bad input", "User input is handled safely", "Says what was really run and what was not"), ("open_pull_request",)),
             Agent("system_admin", "System and network admin", "Plan hosting, deployment, networks, backups and monitoring.", "it_manager",
                   ("Includes a way to roll back",)),
             Agent("security_specialist", "Cybersecurity specialist", "Review systems for weaknesses and write fixes and security policies.", "it_manager",
@@ -264,6 +266,7 @@ RECORDS = {
 }
 # These departments may use documents marked "management". The receptionist talks to visitors, so not her.
 PRIVATE = {"management", "hr", "finance", "audit", "legal"}
+READ_CODE = {"cto", "qa_manager", "qc_inspector", "it_manager", "software_engineer", "system_admin", "security_specialist"}
 RUN_CODE = {"software_engineer", "qa_manager", "qc_inspector", "data_analyst"}
 
 
@@ -274,7 +277,7 @@ def build():
             agents[a.key] = Agent(
                 a.key, a.name, a.job, a.reviewer, a.checks + d.checks, a.actions, d.name,
                 a.sees_leads or d.sees_leads, a.must_calculate or d.must_calculate, a.uses_map,
-                RECORDS.get(a.key, ()), a.key in RUN_CODE, d.key in PRIVATE and a.key != "receptionist",
+                RECORDS.get(a.key, ()), a.key in RUN_CODE, d.key in PRIVATE and a.key != "receptionist", a.key in READ_CODE,
             )
     return agents
 

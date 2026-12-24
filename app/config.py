@@ -65,7 +65,7 @@ MAX_ROUTINES_PER_DAY = int(env("MAX_ROUTINES_PER_DAY", "12"))
 MAX_TASKS = int(env("MAX_TASKS", "8"))
 MAX_REVISIONS = int(env("MAX_REVISIONS", "2"))
 MAX_CALLS_PER_RUN = int(env("MAX_CALLS_PER_RUN", "120"))
-MAX_STEPS = int(env("MAX_STEPS", "8"))
+MAX_STEPS = int(env("MAX_STEPS", "12"))
 # Stops everything for the rest of the day, so a mistake cannot empty an AI account.
 MAX_CALLS_PER_DAY = int(env("MAX_CALLS_PER_DAY", "1000"))
 PASS_SCORE = int(env("PASS_SCORE", "7"))
@@ -88,6 +88,7 @@ DEMO_FOR_VISITORS = env("DEMO_FOR_VISITORS", "false").lower() == "true"
 MAX_GUESTS = int(env("MAX_GUESTS", "15"))
 GUEST_MINUTES = int(env("GUEST_MINUTES", "45"))
 
+GITHUB_URL = env("GITHUB_URL", "https://api.github.com").rstrip("/")
 TELEGRAM_URL = env("TELEGRAM_URL", "https://api.telegram.org").rstrip("/")
 
 SMTP_HOST = env("SMTP_HOST")

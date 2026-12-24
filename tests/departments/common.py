@@ -4,10 +4,11 @@ import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date
+from unittest.mock import patch
 
 from sqlalchemy import select
 
-from app import documents
+from app import documents, github, settings
 from app.agents import AGENTS, DEPARTMENTS
 from app.books import InvoiceIn, Line, new_invoice
 from app.db import Company, Lead, MapFile, Memory, MoneyEntry, Note, Place, Project, Run, Staff, Task, Thing, Ticket, ToolUse, make_session_factory
@@ -29,8 +30,19 @@ TOOL_USES = {
     "book_summary": (dict(month="2026-12"), '"came_in": 12500'),
     "read_records": (dict(table="things"), "more_pages"),
     "run_code": (dict(code="print(sum(range(5)))"), "10"),
+    "list_code": (dict(folder="app"), "app/prices.py"),
+    "read_code": (dict(path="app/prices.py"), "return 25000 if pages"),
     "remember": (dict(text="Short offers get faster answers."), "Noted"),
 }
+
+
+FILES = {"app/prices.py": "def price(pages):\n    return 25000 if pages <= 5 else 25000 + (pages - 5) * 3000\n", "README.md": "# Shop\n"}
+
+
+def fake_github(token, method, path, data=None, raw=False):
+    if "/git/trees/" in path:
+        return {"tree": [{"path": p, "type": "blob", "size": len(t), "mode": "100644"} for p, t in FILES.items()]}
+    return FILES.get(path.split("/contents/")[-1].split("?")[0])
 
 
 def tool_use(agent, name):
@@ -73,8 +85,11 @@ def office():
             documents.add_text(db, "Leave policy", "Everyone gets 14 days of paid leave a year.")
             db.add(MapFile(id=1, name="sample", places=1))
             db.add(Place(id="node/1", kind="dentist", name="Rupsha Dental", phone="01900000000", lat=22.82, lon=89.55))
+            for key, value in zip(github.KEYS, ("token", "nexora/shop", "main")):
+                settings.put(db, key, value)
             db.commit()
-        yield sessions
+        with patch.object(github, "call", fake_github):
+            yield sessions
         sessions.kw["bind"].dispose()
 
 
