@@ -8,7 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
-from app import config, mailer
+from app import config, mailer, routines
 from app.agents import AGENTS, CEO, DEPARTMENTS, WORKERS
 from app.code_checks import broken_python, leaked_secret, python_blocks
 from app.books import InvoiceIn, at_a_glance, new_invoice
@@ -652,6 +652,8 @@ class Worker(threading.Thread):
             busy = False
             try:
                 send_queued_emails(self.sessions)
+                if not getattr(self.engine.llm, "demo", False):
+                    routines.start_due(self.sessions)
                 with self.sessions() as db:
                     reopen_answered_runs(db)
                     ids = db.scalars(select(Run.id).where(Run.status.in_(("planning", "running")))).all()

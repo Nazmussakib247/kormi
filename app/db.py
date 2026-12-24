@@ -76,8 +76,27 @@ class Run(Base):
     error: Mapped[str] = mapped_column(Text, default="")
     calls: Mapped[int] = mapped_column(Integer, default=0)
     demo: Mapped[bool] = mapped_column(Boolean, default=False)
+    # The routine that started this goal, or empty when the owner did.
+    routine: Mapped[str] = mapped_column(String(80), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class Routine(Base):
+    __tablename__ = "routines"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(String(40), unique=True)
+    name: Mapped[str] = mapped_column(String(80))
+    goal: Mapped[str] = mapped_column(Text)
+    # daily, weekly, monthly, ticket or lead
+    when: Mapped[str] = mapped_column(String(10))
+    hour: Mapped[int] = mapped_column(Integer, default=9)
+    weekday: Mapped[int] = mapped_column(Integer, default=0)
+    day: Mapped[int] = mapped_column(Integer, default=1)
+    active: Mapped[bool] = mapped_column(Boolean, default=False)
+    # The newest ticket or lead this routine has dealt with.
+    seen: Mapped[int] = mapped_column(Integer, default=0)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class Task(Base):
@@ -329,17 +348,24 @@ class Email(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
+# Columns that were added to tables after the first version.
+ADDED = {
+    "leads": {"phone": "VARCHAR(60) NOT NULL DEFAULT ''", "website": "VARCHAR(300) NOT NULL DEFAULT ''",
+              "address": "VARCHAR(300) NOT NULL DEFAULT ''", "place_id": "VARCHAR(40) NOT NULL DEFAULT ''"},
+    "emails": {"ticket_id": "INTEGER"},
+    "runs": {"routine": "VARCHAR(80) NOT NULL DEFAULT ''"},
+}
+
+
 def add_missing_columns(engine):
-    """Databases made by an earlier version lack the newer columns."""
-    have = {c["name"] for c in inspect(engine).get_columns("leads")}
-    email = {c["name"] for c in inspect(engine).get_columns("emails")}
+    """Bring a database of an earlier version up to date without touching what is in it."""
+    look = inspect(engine)
     with engine.begin() as connection:
-        if "ticket_id" not in email:
-            connection.execute(text("ALTER TABLE emails ADD COLUMN ticket_id INTEGER"))
-        for column in ("phone", "website", "address", "place_id"):
-            if column not in have:
-                size = Lead.__table__.c[column].type.length
-                connection.execute(text(f"ALTER TABLE leads ADD COLUMN {column} VARCHAR({size}) NOT NULL DEFAULT ''"))
+        for table, columns in ADDED.items():
+            have = {c["name"] for c in look.get_columns(table)}
+            for name, kind in columns.items():
+                if name not in have:
+                    connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {kind}"))
 
 
 def make_session_factory(url=None):

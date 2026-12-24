@@ -15,7 +15,7 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import config, mailer, office_api, places
+from app import config, mailer, office_api, places, routines
 from app.agents import AGENTS, DEPARTMENTS
 from app.db import Email, ExamResult, Lead, Memory, Note, Place, Run, Task, Ticket, ToolUse, get_company, make_session_factory, now
 from app.demo import DemoLLM
@@ -24,7 +24,7 @@ from app.llm import LLM, Brain
 
 logging.basicConfig(level=logging.INFO)
 STATIC = Path(__file__).parent / "static"
-OPEN_RUNS = ("planning", "running", "waiting_owner", "paused")
+OPEN_RUNS = (*routines.BUSY, "waiting_owner")
 
 
 class RateLimit:
@@ -108,6 +108,8 @@ def create_app(sessions=None, llm=None, start_worker=True):
     if llm is None:
         llm = Brain(LLM(sessions=sessions), DemoLLM())
     engine = Engine(sessions, llm)
+    with sessions() as db:
+        routines.set_up(db)
     worker = Worker(sessions, engine)
 
     @asynccontextmanager
@@ -165,7 +167,7 @@ def create_app(sessions=None, llm=None, start_worker=True):
                 for e in db.scalars(select(ExamResult))
             },
             "runs": [
-                {"id": r.id, "goal": r.goal, "status": r.status, "waiting": dict(map(tuple, waiting)).get(r.id, 0)}
+                {"id": r.id, "goal": r.goal, "status": r.status, "routine": r.routine, "waiting": dict(map(tuple, waiting)).get(r.id, 0)}
                 for r in runs
             ],
         }
@@ -294,7 +296,7 @@ def create_app(sessions=None, llm=None, start_worker=True):
 
     @app.post("/api/runs", dependencies=signed_in, status_code=201)
     def start_run(data: RunIn, db=Depends(database)):
-        if db.scalar(select(Run.id).where(Run.status.in_(OPEN_RUNS)).limit(1)):
+        if db.scalar(select(Run.id).where(Run.status.in_(routines.BUSY)).limit(1)):
             raise HTTPException(409, "The team is still on another goal. Finish or stop it first.")
         company = get_company(db)
         if not (company.name and company.services):

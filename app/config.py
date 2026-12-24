@@ -58,6 +58,10 @@ LLM_TIMEOUT = float(env("LLM_TIMEOUT", "90"))
 # Pause between model calls, so a free API key does not hit its rate limit.
 LLM_PAUSE = float(env("LLM_PAUSE", "4"))
 
+# Times of routines are in this time zone.
+TIMEZONE = env("TIMEZONE", "Asia/Dhaka")
+MAX_ROUTINES_PER_DAY = int(env("MAX_ROUTINES_PER_DAY", "12"))
+
 MAX_TASKS = int(env("MAX_TASKS", "8"))
 MAX_REVISIONS = int(env("MAX_REVISIONS", "2"))
 MAX_CALLS_PER_RUN = int(env("MAX_CALLS_PER_RUN", "120"))

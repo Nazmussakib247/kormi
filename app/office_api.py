@@ -8,8 +8,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, EmailStr, Field, ValidationError
 from sqlalchemy import func, select
 
-from app import books, config, providers
-from app.db import AIProvider, Email, Invoice, MoneyEntry, Post, Ticket, get_company, now
+from app import books, config, providers, routines
+from app.db import AIProvider, Email, Invoice, MoneyEntry, Post, Routine, Run, Ticket, get_company, now
 from app.engine import Review
 from app.keys import lock, unlock
 from app.llm import parse_json
@@ -56,6 +56,16 @@ class ModelsIn(BaseModel):
     url: str = Field(pattern=r"^https?://", max_length=300)
     key: str = Field(default="", max_length=600)
     provider_id: int | None = None
+
+
+class RoutineIn(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    goal: str = Field(min_length=10, max_length=2000)
+    when: Literal["daily", "weekly", "monthly", "ticket", "lead"]
+    hour: int = Field(default=9, ge=0, le=23)
+    weekday: int = Field(default=0, ge=0, le=6)
+    day: int = Field(default=1, ge=1, le=28)
+    active: bool = True
 
 
 def build(database, sessions, llm):
@@ -203,6 +213,48 @@ def build(database, sessions, llm):
     @api.delete("/posts/{post_id}", status_code=204)
     def delete_post(post_id: int, db=Depends(database)):
         db.delete(find(db, Post, post_id))
+        db.commit()
+
+    @api.get("/routines")
+    def list_routines(db=Depends(database)):
+        return {"timezone": config.TIMEZONE, "routines": [books.row(r) for r in db.scalars(select(Routine).order_by(Routine.id))]}
+
+    def save_routine(db, item, data):
+        switched_on = data.active and not item.active
+        for key, value in data.model_dump().items():
+            setattr(item, key, value)
+        if switched_on:
+            # Only what comes in from now on, and not a time that has already passed today.
+            item.started_at = routines.local_now()
+            item.seen = routines.newest(db, item) if item.when in ("ticket", "lead") else 0
+        db.commit()
+        return books.row(item)
+
+    @api.post("/routines", status_code=201)
+    def add_routine(data: RoutineIn, db=Depends(database)):
+        item = Routine(key=f"own-{time.time_ns()}", active=False)
+        db.add(item)
+        return save_routine(db, item, data)
+
+    @api.put("/routines/{routine_id}")
+    def change_routine(routine_id: int, data: RoutineIn, db=Depends(database)):
+        return save_routine(db, find(db, Routine, routine_id), data)
+
+    @api.post("/routines/{routine_id}/start")
+    def start_routine(routine_id: int, db=Depends(database)):
+        if db.scalar(select(Run.id).where(Run.status.in_(routines.BUSY)).limit(1)):
+            raise HTTPException(409, "The team is still on another goal. Finish or stop it first.")
+        run = routines.start(db, find(db, Routine, routine_id), routines.local_now())
+        run.demo = llm.demo
+        db.commit()
+        return {"id": run.id}
+
+    @api.delete("/routines/{routine_id}", status_code=204)
+    def delete_routine(routine_id: int, db=Depends(database)):
+        item = find(db, Routine, routine_id)
+        if not item.key.startswith("own-"):
+            raise HTTPException(409, "This one is built in. Switch it off instead.")
+        db.delete(item)
         db.commit()
 
     def public(p):
