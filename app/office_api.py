@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, EmailStr, Field, ValidationError
 from sqlalchemy import func, select
 
-from app import books, config, providers, routines
+from app import books, config, providers, routines, settings, telegram
 from app.db import AIProvider, Email, Invoice, MoneyEntry, Post, Routine, Run, Ticket, get_company, now
 from app.engine import Review
 from app.keys import lock, unlock
@@ -56,6 +56,10 @@ class ModelsIn(BaseModel):
     url: str = Field(pattern=r"^https?://", max_length=300)
     key: str = Field(default="", max_length=600)
     provider_id: int | None = None
+
+
+class TokenIn(BaseModel):
+    token: str = Field(min_length=10, max_length=300)
 
 
 class RoutineIn(BaseModel):
@@ -213,6 +217,23 @@ def build(database, sessions, llm):
     @api.delete("/posts/{post_id}", status_code=204)
     def delete_post(post_id: int, db=Depends(database)):
         db.delete(find(db, Post, post_id))
+        db.commit()
+
+    @api.get("/connections")
+    def connections(db=Depends(database)):
+        return {"telegram": telegram.state(db)}
+
+    @api.put("/telegram")
+    def connect_telegram(data: TokenIn, db=Depends(database)):
+        try:
+            telegram.connect(db, data.token.strip())
+        except telegram.TelegramError as e:
+            raise HTTPException(422, str(e))
+        return telegram.state(db)
+
+    @api.delete("/telegram", status_code=204)
+    def disconnect_telegram(db=Depends(database)):
+        settings.drop(db, *telegram.KEYS)
         db.commit()
 
     @api.get("/routines")

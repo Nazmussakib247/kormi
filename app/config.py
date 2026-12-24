@@ -81,6 +81,8 @@ MAP_CONTACT = env("MAP_CONTACT")
 # A web address that receives finished posts, for example an n8n or Make webhook.
 PUBLISH_WEBHOOK = env("PUBLISH_WEBHOOK")
 
+TELEGRAM_URL = env("TELEGRAM_URL", "https://api.telegram.org").rstrip("/")
+
 SMTP_HOST = env("SMTP_HOST")
 SMTP_PORT = int(env("SMTP_PORT", "587"))
 SMTP_USER = env("SMTP_USER")

@@ -21,8 +21,11 @@ from app.db import Email, ExamResult, Lead, Memory, Note, Place, Run, Task, Tick
 from app.demo import DemoLLM
 from app.engine import Engine, Worker, lead_from_place, owner_decision
 from app.llm import LLM, Brain
+from app.telegram import Bot
 
 logging.basicConfig(level=logging.INFO)
+# httpx writes every address it calls to the log, and a Telegram address contains the bot token.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 STATIC = Path(__file__).parent / "static"
 OPEN_RUNS = (*routines.BUSY, "waiting_owner")
 
@@ -111,13 +114,16 @@ def create_app(sessions=None, llm=None, start_worker=True):
     with sessions() as db:
         routines.set_up(db)
     worker = Worker(sessions, engine)
+    bot = Bot(sessions, engine, worker.wake.set)
 
     @asynccontextmanager
     async def lifespan(app):
         if start_worker:
             worker.start()
+            bot.start()
         yield
         worker.stop()
+        bot.stop()
 
     app = FastAPI(title=config.APP_NAME, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(

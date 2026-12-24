@@ -223,6 +223,20 @@ class ExamResult(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
+class Setting(Base):
+    __tablename__ = "settings"
+    key: Mapped[str] = mapped_column(String(60), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, default="")
+
+
+class Notice(Base):
+    """Something the owner was already told on Telegram."""
+
+    __tablename__ = "notices"
+    key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
 class AIProvider(Base):
     __tablename__ = "ai_providers"
     id: Mapped[int] = mapped_column(primary_key=True)
