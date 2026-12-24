@@ -3,8 +3,8 @@ const ROLES = { both: "Works and reviews", worker: "Only works", reviewer: "Only
 async function servicesView() {
   const ai = await api("GET", "/ai");
   const reload = () => showCompany();
-  return h("section", { className: "content services", id: "services-block" },
-    h("div", { className: "row spread" }, h("h1", {}, "AI services"), h("button", { className: "main", onclick: () => serviceDialog(ai) }, "Add AI service")),
+  return h("section", {},
+    h("div", { className: "row spread" }, h("h2", {}, "AI services"), h("button", { className: "main", onclick: () => serviceDialog(ai) }, "Add AI service")),
     h("p", { className: "intro" }, "The models your agents think with. Add two or more, and one checks the work of the other. If one fails or runs out, the next takes over."),
     ai.providers.length + ai.from_env.length === 0 && h("p", { className: "empty" }, "None yet, so the agents only give demo answers."),
     h("div", { className: "lines" },
@@ -40,6 +40,9 @@ function serviceDialog(ai, saved) {
   const found = h("p", { className: "hint", role: "status" }, "Paste the key, then load the list and pick one.");
   const role = h("select", { id: "role" }, Object.entries(ROLES).map(([k, v]) => h("option", { value: k }, v)));
   role.value = saved?.role || "both";
+  const price = (id, value) => h("input", { id, type: "number", min: 0, step: "any", value: value || "", placeholder: "0" });
+  const priceIn = price("price_in", saved?.price_in);
+  const priceOut = price("price_out", saved?.price_out);
   const active = h("input", { type: "checkbox", id: "active", checked: saved ? saved.active : true });
   preset.addEventListener("change", () => {
     const p = ai.presets.find((x) => x.id === preset.value);
@@ -53,7 +56,7 @@ function serviceDialog(ai, saved) {
     className: "scroll padded",
     onsubmit: (e) => {
       e.preventDefault();
-      const data = { name: name.value, kind: kind(), url: url.value, key: key.value.trim(), model: model.value.trim(), role: role.value, active: active.checked };
+      const data = { name: name.value, kind: kind(), url: url.value, key: key.value.trim(), model: model.value.trim(), role: role.value, active: active.checked, price_in: Number(priceIn.value) || 0, price_out: Number(priceOut.value) || 0 };
       act(e.submitter, async () => {
         await api(saved ? "PUT" : "POST", saved ? `/ai/${saved.id}` : "/ai", data);
         closeDialog();
@@ -82,6 +85,10 @@ function serviceDialog(ai, saved) {
       }),
     }, "Load the list of models"), found),
   h("div", { className: "field" }, h("label", { htmlFor: "role" }, "What it does"), role),
+  h("div", { className: "two" },
+    h("div", { className: "field" }, h("label", { htmlFor: "price_in" }, "Dollars for a million tokens read"), priceIn),
+    h("div", { className: "field" }, h("label", { htmlFor: "price_out" }, "Dollars for a million tokens written"), priceOut)),
+  h("p", { className: "hint lift" }, "Only used to show what your agents cost. Leave empty for a free service."),
   h("div", { className: "field switch" }, active, h("label", { htmlFor: "active" }, "Switched on")),
   h("div", { className: "row" }, h("button", { className: "main" }, "Save"),
     saved && h("button", { type: "button", className: "danger", onclick: (e) => sure(e.target, async () => { await api("DELETE", `/ai/${saved.id}`); closeDialog(); await loadOverview(); await showCompany(); }) }, "Delete"))));

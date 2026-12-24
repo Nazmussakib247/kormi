@@ -41,20 +41,21 @@ const FORMS = {
     show: (r) => [r.name, `${r.quantity}`, [r.supplier, r.renews_on && `Renews ${day(r.renews_on)}`, r.cost !== null && taka(r.cost), r.reorder_at !== null && r.quantity <= r.reorder_at && "Buy again now", r.note].filter(Boolean).join(". ")],
   },
 };
-const TABS = ["money", "invoices", "projects", "staff", "things", "posts"];
+const OTHER_TABS = {
+  invoices: ["Invoices", () => invoicesView()], posts: ["Posts", () => postsView()], documents: ["Documents", () => documentsView()], hiring: ["Hiring", () => hiringView()],
+};
+const TABS = ["money", "invoices", "projects", "staff", "things", "documents", "hiring", "posts"];
 
 async function showRecords(tab = state.tab || "money") {
   state.tab = tab;
-  const body = tab === "invoices" ? await invoicesView() : tab === "posts" ? await postsView() : await tableView(tab);
+  const body = await (OTHER_TABS[tab] ? OTHER_TABS[tab][1]() : tableView(tab));
   if (state.page !== "records" || state.tab !== tab) return;
   page.replaceChildren(h("div", { className: "content" },
     h("h1", {}, "Records"),
     h("p", { className: "intro" }, "Your agents read these to do their work. They can add invoice drafts and posts, but they never change what you wrote."),
-    h("div", { className: "tabs", role: "tablist" }, TABS.map((t) => h("button", {
-      role: "tab", "aria-selected": t === tab ? "true" : "false", onclick: () => showRecords(t).catch((e) => toast(e.message)),
-    }, FORMS[t]?.title || (t === "invoices" ? "Invoices" : "Posts")))),
+    tabRow(TABS.map((t) => [t, FORMS[t]?.title || OTHER_TABS[t][0]]), tab, showRecords),
     body));
-  page.querySelector('[aria-selected="true"]').scrollIntoView({ block: "nearest", inline: "center" });
+  showTab();
 }
 
 async function tableView(name) {
@@ -226,14 +227,20 @@ async function postsView() {
 
 /* Support */
 
-async function showSupport() {
+async function showSupport(tab = state.supportTab || "tickets") {
+  state.supportTab = tab;
+  const body = await (tab === "calls" ? callsView() : ticketsView());
+  if (state.page !== "support" || state.supportTab !== tab) return;
+  page.replaceChildren(h("div", { className: "content" }, h("h1", {}, "Support"), tabRow([["tickets", "Tickets"], ["calls", "Calls"]], tab, showSupport), body));
+}
+
+async function ticketsView() {
   const tickets = await api("GET", "/tickets");
-  if (state.page !== "support") return;
   const open = tickets.filter((t) => ["open", "ready"].includes(t.status));
   const closed = tickets.filter((t) => !open.includes(t));
   const busy = state.overview.runs.some((r) => OPEN.includes(r.status));
-  page.replaceChildren(h("div", { className: "content" },
-    h("div", { className: "row spread" }, h("h1", {}, "Support"),
+  return h("section", {},
+    h("div", { className: "row spread" }, h("h2", {}, "Tickets"),
       h("div", { className: "row" }, h("button", { onclick: ticketDialog }, "Add ticket"),
         open.some((t) => t.status === "open") && !busy && !state.overview.demo && h("button", {
           className: "main",
@@ -244,9 +251,9 @@ async function showSupport() {
             await show("office");
           }),
         }, "Let the team answer"))),
-    h("p", { className: "intro" }, "Questions from customers. They come in through your ", h("a", { href: "/contact", target: "_blank" }, "contact form"), " when someone picks \"I need help\".", state.overview.demo && open.length > 0 && " Add an AI service on the Company page, and the team can answer them."),
+    h("p", { className: "intro" }, "Questions from customers. They come in through your ", h("a", { href: "/contact", target: "_blank" }, "contact form"), " when someone picks \"I need help\", and from ", h("a", { href: "/call", target: "_blank" }, "phone calls"), ".", state.overview.demo && !state.overview.guest && open.length > 0 && " Add an AI service on the Company page, and the team can answer them."),
     open.length === 0 ? h("p", { className: "empty" }, "No open tickets.") : h("div", { className: "leads block" }, open.map(ticketCard)),
-    closed.length > 0 && h("section", {}, h("h2", {}, "Done"), h("div", { className: "leads" }, closed.map(ticketCard)))));
+    closed.length > 0 && h("section", {}, h("h2", {}, "Done"), h("div", { className: "leads" }, closed.map(ticketCard))));
 }
 
 function ticketCard(t) {

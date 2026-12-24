@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Call us</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="evening">
+  <main class="alone phone">
+    <h1 id="company">Call us</h1>
+    <p id="closed" hidden>The phone line is closed. Please use the <a href="/contact">contact form</a>.</p>
+    <section id="before" hidden>
+      <p>You talk to an AI assistant. It answers what it can and gives the rest to a person.</p>
+      <div class="field"><label for="language">Language</label>
+        <select id="language"><option value="English">English</option><option value="Bangla">বাংলা</option></select></div>
+      <button class="main" id="start">Start the call</button>
+      <p class="hint" id="how"></p>
+    </section>
+    <section id="during" hidden>
+      <div id="talk" class="call-talk" aria-live="polite" tabindex="0"></div>
+      <button class="mic" id="mic">Press and speak</button>
+      <form id="typed" class="row stay"><label for="text" class="quiet">Type instead</label><input id="text" maxlength="600" autocomplete="off" placeholder="Type instead"><button>Send</button></form>
+      <button class="danger" id="end">End the call</button>
+      <p id="ended" hidden>The call has ended. The team has your message.</p>
+    </section>
+    <p class="problem" id="message" role="alert"></p>
+  </main>
+  <script src="/static/call.js"></script>
+</body>
+</html>

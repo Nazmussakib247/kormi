@@ -27,6 +27,16 @@ if (login) {
     event.preventDefault();
     if (await post("/api/login", login)) location.href = "/";
   });
+  fetch("/api/public").then((r) => r.json()).then((company) => { document.getElementById("visit").hidden = !company.demo; }).catch(() => {});
+  document.getElementById("demo").addEventListener("click", async (event) => {
+    event.target.disabled = true;
+    const response = await fetch("/api/demo", { method: "POST" }).catch(() => null);
+    if (response?.ok) location.href = "/";
+    else {
+      message.textContent = "The demo could not start. Try again in a minute.";
+      event.target.disabled = false;
+    }
+  });
 }
 
 const contact = document.getElementById("contact");

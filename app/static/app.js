@@ -17,6 +17,8 @@ const TOOL_NAMES = {
   calculator: "used the calculator", search_memory: "searched the memory", read_task: "read another file",
   list_leads: "looked through the leads", read_lead: "read one lead", remember: "noted a lesson", find_businesses: "searched the map",
   book_summary: "added up the books", read_records: "read the records", run_code: "ran some code",
+  search_documents: "looked in the documents", list_code: "looked through the code", read_code: "read some code",
+  list_candidates: "looked at the open jobs", read_cv: "read a CV",
 };
 const IDEAS = [
   "Find dental clinics in Khulna that show no website on the map, and prepare an offer for them",
@@ -100,6 +102,7 @@ async function loadOverview() {
   document.title = state.overview.app;
   document.getElementById("brand").textContent = state.overview.app;
   document.querySelector('[data-page="support"] .dot')?.remove();
+  document.getElementById("logout").textContent = state.overview.guest ? "Leave the demo" : "Sign out";
   if (state.overview.open_tickets) document.querySelector('[data-page="support"]').append(h("span", { className: "dot" }, state.overview.open_tickets));
 }
 
@@ -186,7 +189,9 @@ function drawStatus(run) {
     if (box.querySelector("textarea")) return;
     const text = h("textarea", { id: "goal", value: state.goal, maxLength: 2000, oninput: (e) => { state.goal = e.target.value; } });
     box.replaceChildren(
-      ...(state.overview.demo ? [h("p", { className: "demo" }, "Demo mode: the agents give canned answers. Add an AI service on the Company page for real work.")] : []),
+      ...(state.overview.demo ? [h("p", { className: "demo" }, state.overview.guest
+        ? "This is a demo with an invented company. The answers are canned, nothing is sent, and your changes are deleted when you leave."
+        : "Demo mode: the agents give canned answers. Add an AI service on the Company page for real work.")] : []),
       h("h1", {}, "What should the company get done?"),
       h("form", {
         onsubmit: (e) => {
@@ -298,7 +303,9 @@ function toolDetail(use) {
   if (use.tool === "remember") return `: ${use.arguments.text}`;
   if (use.tool === "find_businesses") return ` for ${use.arguments.kind} in ${use.arguments.place}${use.result.startsWith("{") ? `, ${JSON.parse(use.result).total} found` : ""}`;
   if (use.tool === "read_records") return `: ${use.arguments.table}`;
-  if (use.tool === "search_memory") return ` for "${use.arguments.query}"`;
+  if (use.tool === "read_code") return `: ${use.arguments.path}`;
+  if (use.tool === "read_cv") return `: candidate ${use.arguments.id}`;
+  if (["search_memory", "search_documents"].includes(use.tool)) return ` for "${use.arguments.query}"`;
   return "";
 }
 
@@ -416,6 +423,8 @@ function documentView(task, run) {
       h("strong", {}, `Reply to ${run.tickets[a.ticket_id]?.person || "a deleted ticket"}`), h("p", { className: "hint" }, run.tickets[a.ticket_id]?.message || ""), h("pre", {}, a.body))),
     out.actions.filter((a) => a.type === "publish_post").map((a) => h("div", { className: "mail" }, h("strong", {}, "Post"),
       a.picture && pictureView(a.picture), a.body && h("pre", {}, a.body), h("p", { className: "hint" }, task.status === "approved" ? "Ready on the Records page, under Posts." : "Draft"))),
+    out.actions.filter((a) => a.type === "open_pull_request").map((a) => pullView(a.pull, task)),
+    out.actions.filter((a) => a.type === "score_candidate").map((a) => marksView(run.candidates[a.candidate_id], a.points)),
     out.actions.filter((a) => a.type === "make_invoice").map((a) => h("div", { className: "mail" }, h("strong", {}, `Invoice for ${a.invoice.customer}`),
       h("table", {}, h("tbody", {}, a.invoice.lines.map((l) => h("tr", {}, h("td", {}, l.name), h("td", {}, `${Number(l.quantity)} x ${taka(l.price)}`), h("td", {}, taka(l.quantity * l.price)))))),
       h("p", { className: "hint" }, task.status === "approved" ? "Saved as a draft on the Records page, under Invoices." : "Draft"))),
@@ -469,11 +478,12 @@ function decideBox(task) {
     closeDialog();
     await refresh();
   });
+  const code = task.output?.actions.some((a) => a.type === "open_pull_request") && !state.run.demo;
   const sends = task.output?.actions.some((a) => a.type === "send_email") && state.overview.email_ready && !state.run.demo;
   return h("div", { className: "decide" },
     h("label", { htmlFor: id }, "Your note to the team"), text,
     h("div", { className: "row" },
-      h("button", { className: "main", onclick: decide("approve") }, sends ? "Approve and send" : "Approve"),
+      h("button", { className: "main", onclick: decide("approve") }, code ? "Approve and open the pull request" : sends ? "Approve and send" : "Approve"),
       h("button", { onclick: decide("revise") }, "Send back with my note"),
       h("button", { className: "danger", onclick: decide("reject") }, "Reject")));
 }
@@ -492,8 +502,8 @@ async function showLeads() {
   page.replaceChildren(h("div", { className: "content" },
     h("div", { className: "row spread" }, h("h1", {}, "Leads"),
       h("div", { className: "row" },
-        h("button", { onclick: importDialog }, "Import a list"), h("button", { onclick: addDialog }, "Add lead"),
-        h("button", { className: "main", onclick: () => mapDialog().catch((e) => toast(e.message)) }, "Find on the map"))),
+        !state.overview.guest && h("button", { onclick: importDialog }, "Import a list"), h("button", { onclick: addDialog }, "Add lead"),
+        !state.overview.guest && h("button", { className: "main", onclick: () => mapDialog().catch((e) => toast(e.message)) }, "Find on the map"))),
     h("p", { className: "intro" }, "People who may become customers. They come from the map, from your public ", h("a", { href: "/contact", target: "_blank" }, "contact form"), " or from what you add here."),
     found.length > 0 && h("section", { className: "block" }, h("h2", {}, "Found by your team"),
       h("p", { className: "intro" }, "Nobody writes to these until you accept them."), h("div", { className: "leads" }, found.map(leadCard))),
@@ -603,53 +613,6 @@ function importDialog() {
       });
     },
   }, h("div", { className: "field" }, h("label", { htmlFor: "csv" }, "Paste rows from a spreadsheet, saved as CSV"), csv), h("button", { className: "main" }, "Import")));
-}
-
-/* Company */
-
-async function showCompany() {
-  const memories = await api("GET", "/memories");
-  if (state.page !== "company") return;
-  const company = state.overview.company;
-  const area = (name, label, hint) => h("div", { className: "field" },
-    h("label", { htmlFor: name }, label), h("textarea", { id: name, name, value: company[name] }), h("p", { className: "hint" }, hint));
-  const language = h("select", { id: "language", name: "language" }, ["English", "Bangla"].map((l) => h("option", { value: l }, l)));
-  language.value = company.language;
-
-  page.replaceChildren(await servicesView(), h("div", { className: "content columns" },
-    h("section", {},
-      h("h1", {}, "Company"),
-      h("p", { className: "intro" }, "Every agent reads this before working. What is not written here, they must not claim."),
-      h("form", {
-        onsubmit: (e) => {
-          e.preventDefault();
-          const data = Object.fromEntries(new FormData(e.target));
-          data.auto_send = e.target.auto_send.checked;
-          act(e.submitter, async () => { await api("PUT", "/company", data); await loadOverview(); toast("Company saved"); });
-        },
-      },
-      input("name", "Company name", { value: company.name, required: true, maxLength: 120 }),
-      area("services", "Services", "For example: business websites, online shops, mobile apps."),
-      area("customers", "Target customers", "Who should the team look for?"),
-      area("facts", "Facts the agents may use", "Prices, delivery times, finished projects, what you do not do."),
-      h("div", { className: "field" }, h("label", { htmlFor: "language" }, "Agents write in"), language),
-      h("div", { className: "field switch" },
-        h("input", { type: "checkbox", id: "auto_send", name: "auto_send", checked: company.auto_send }),
-        h("div", {}, h("label", { htmlFor: "auto_send" }, "Send emails without asking me"),
-          h("p", { className: "hint" }, state.overview.email_ready
-            ? "When this is off, an email the agents approved waits for your approval."
-            : "Email is not set up yet, so approved emails are saved for you to copy. Add the SMTP settings in .env to send them."))),
-      h("button", { className: "main" }, "Save company"))),
-    h("section", {},
-      h("h2", {}, "What the team remembers"),
-      h("p", { className: "intro" }, "Lessons from approved work, and your notes on work you sent back."),
-      memories.length === 0 && h("p", {}, "Nothing yet."),
-      memories.map((m) => h("div", { className: "memory" }, h("p", {}, m.text),
-        h("p", { className: "hint" }, m.from_owner ? `Your note to ${agentName(m.agent)}` : `Learned by ${agentName(m.agent)}`),
-        h("button", {
-          className: "plain danger",
-          onclick: (e) => act(e.target, async () => { await api("DELETE", `/memories/${m.id}`); e.target.closest(".memory").remove(); }),
-        }, "Forget"))))));
 }
 
 for (const button of document.querySelectorAll("[data-page]")) {

@@ -17,7 +17,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from app import calls, config, files_api, mailer, office_api, places, routines
 from app.agents import AGENTS, DEPARTMENTS
-from app.db import Call, Email, ExamResult, Lead, Memory, Note, Place, PullRequest, Run, Task, Ticket, ToolUse, get_company, make_session_factory, now
+from app.db import Call, Candidate, Email, ExamResult, Job, Lead, Memory, Note, Place, PullRequest, Run, Task, Ticket, ToolUse, get_company, make_session_factory, now
 from app.demo import DemoLLM
 from app.engine import lead_from_place, owner_decision
 from app.guests import ALLOWED, Guests, Office
@@ -432,6 +432,9 @@ def create_app(sessions=None, llm=None, start_worker=True):
             },
             "tickets": {t.id: {"person": t.person, "message": t.message[:600]} for t in db.scalars(select(Ticket).where(Ticket.id.in_(
                 [a["ticket_id"] for t in tasks if t.output for a in t.output["actions"] if a.get("ticket_id")])))},
+            "candidates": {c.id: {"name": c.name, "must": j.must, "nice": j.nice} for c, j in db.execute(
+                select(Candidate, Job).join(Job, Job.id == Candidate.job_id).where(Candidate.id.in_(
+                    [a["candidate_id"] for t in tasks if t.output for a in t.output["actions"] if a.get("candidate_id")])))},
             "places": {p.id: p.name for p in db.scalars(select(Place).where(Place.id.in_(
                 [a["place_id"] for t in tasks if t.output for a in t.output["actions"] if a.get("place_id")])))},
         }
