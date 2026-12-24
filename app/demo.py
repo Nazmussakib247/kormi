@@ -6,7 +6,8 @@ import time
 
 from app.answers import Answer, SearchWords
 from app.documents import MARK, related, tokens
-from app.hiring import Point
+from app.calls import CallReply
+from app.hiring import PHONE, Point
 from app.picture import Picture
 from app.engine import Action, Plan, PlannedTask, Report, Review, ReviewStep, Work, WorkStep
 
@@ -23,6 +24,8 @@ class DemoLLM:
         name = agent.group(1) if agent else "CEO"
         if shape is SearchWords:
             return SearchWords(queries=[re.search(r"The question: (.*)", prompt).group(1)[:200]])
+        if shape is CallReply:
+            return self.talk(prompt)
         if shape is Answer:
             return self.quote(prompt)
         if shape is Plan:
@@ -54,6 +57,26 @@ class DemoLLM:
         if best[0] < 0.4 * len(asked):
             return Answer(found=False, answer="The documents say nothing about this.")
         return Answer(found=True, answer=f"{best[1]} {best[2]}")
+
+    def talk(self, prompt):
+        """Reads the sentence that fits best out of the facts and documents."""
+        known, _, talk = prompt.partition("\n\nThe call so far:\n")
+        said = re.findall(r"^Caller: (.*)$", talk, re.M)
+        everything = " ".join(said)
+        name = re.search(r"(?:my name is|i am|this is|আমার নাম)\s+([^\W\d_]+)", everything, re.I)
+        phone, bangla = PHONE.search(everything), bool(re.search("[\u0980-\u09ff]", said[-1]))
+        lines = "\n".join(re.sub(r"^(Services|Facts): ", "", l) for l in known.split("\n") if not l.startswith(("Company:", "From the document")))
+        found = self.quote(f"Passages:\n[Facts, part 1]\n{lines}\n\nThe question: {said[-1]}")
+        over = bool(re.search(r"\b(bye|goodbye|thank you|thanks|no more)\b|ধন্যবাদ", said[-1], re.I))
+        if over:
+            reply = "ধন্যবাদ। আমাদের টিম আপনার সঙ্গে যোগাযোগ করবে।" if bangla else "Thank you for calling. The team has your message. Goodbye."
+        elif found.found:
+            reply = MARK.sub("", found.answer).strip()
+        elif phone:
+            reply = "নম্বরটা লিখে রেখেছি। আর কিছু জানার আছে?" if bangla else "I have written down your number. Is there anything else?"
+        else:
+            reply = "এটা আমার জানা নেই। আপনার নাম আর ফোন নম্বর বলুন, টিম আপনাকে জানাবে।" if bangla else "I do not know that. Tell me your name and phone number, and the team will answer you."
+        return CallReply(reply=reply, person=name.group(1).title() if name else "", phone=phone.group().strip() if phone else "", summary=f"The caller said: {said[0][:300]}", finished=over)
 
     def next_step(self, name, prompt):
         done = prompt.count("\nResult: ")

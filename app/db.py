@@ -425,6 +425,24 @@ class Ticket(Base):
     answered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
+class Call(Base):
+    __tablename__ = "calls"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(String(110), unique=True)
+    # web is the call page of this app, phone is a call another voice agent reported.
+    source: Mapped[str] = mapped_column(String(10))
+    language: Mapped[str] = mapped_column(String(20), default="")
+    lines: Mapped[list] = mapped_column(JSON)
+    person: Mapped[str] = mapped_column(String(120), default="")
+    phone: Mapped[str] = mapped_column(String(60), default="")
+    email: Mapped[str] = mapped_column(String(200), default="")
+    summary: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(10), default="open")
+    ticket_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    changed_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
 class Post(Base):
     __tablename__ = "posts"
     id: Mapped[int] = mapped_column(primary_key=True)

@@ -8,7 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
-from app import config, documents, github, hiring, mailer, routines, usage
+from app import calls, config, documents, github, hiring, mailer, routines, usage
 from app.agents import AGENTS, CEO, DEPARTMENTS, WORKERS
 from app.code_checks import broken_python, leaked_secret, python_blocks
 from app.books import InvoiceIn, at_a_glance, new_invoice
@@ -739,6 +739,7 @@ class Worker(threading.Thread):
         while not self.quit.is_set():
             busy = False
             try:
+                calls.close_old(self.sessions)
                 if self.sends:
                     send_queued_emails(self.sessions)
                     github.open_queued(self.sessions)

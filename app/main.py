@@ -15,9 +15,9 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import config, files_api, mailer, office_api, places, routines
+from app import calls, config, files_api, mailer, office_api, places, routines
 from app.agents import AGENTS, DEPARTMENTS
-from app.db import Email, ExamResult, Lead, Memory, Note, Place, PullRequest, Run, Task, Ticket, ToolUse, get_company, make_session_factory, now
+from app.db import Call, Email, ExamResult, Lead, Memory, Note, Place, PullRequest, Run, Task, Ticket, ToolUse, get_company, make_session_factory, now
 from app.demo import DemoLLM
 from app.engine import lead_from_place, owner_decision
 from app.guests import ALLOWED, Guests, Office
@@ -145,6 +145,10 @@ def create_app(sessions=None, llm=None, start_worker=True):
     def database(place=Depends(office)):
         with place.sessions() as db:
             yield db
+
+    def called_company(request: Request):
+        """A visitor of the demo calls their own sample company, everyone else the real one."""
+        return guests.find(request.session.get("guest", "")) or own
 
     def own_database():
         """For the public pages, which always belong to the real company."""
@@ -324,9 +328,67 @@ def create_app(sessions=None, llm=None, start_worker=True):
         return {"ok": True}
 
     @app.get("/api/public")
-    def public(db=Depends(own_database)):
+    def public(request: Request, place=Depends(called_company), db=Depends(own_database)):
         company = get_company(db)
-        return {"name": company.name or config.APP_NAME, "services": company.services, "demo": config.DEMO_FOR_VISITORS}
+        if place.guest:
+            with place.sessions() as sample:
+                company = get_company(sample)
+        return {"name": company.name or config.APP_NAME, "services": company.services, "demo": config.DEMO_FOR_VISITORS, "calls": place.guest or calls.turned_on(db) or bool(request.session.get("owner"))}
+
+    def open_line(request: Request, place=Depends(called_company)):
+        with place.sessions() as db:
+            if not (place.guest or request.session.get("owner") or calls.turned_on(db)):
+                raise HTTPException(404, "The phone line is closed.")
+            yield db
+
+    def current_call(key: str, db):
+        call = db.scalar(select(Call).where(Call.key == key, Call.source == "web"))
+        if call is None:
+            raise HTTPException(404, "Not found.")
+        return call
+
+    @app.post("/api/call", dependencies=[Depends(RateLimit(30, 600))])
+    def start_call(data: calls.StartIn, db=Depends(open_line)):
+        if not calls.room_today(db):
+            raise HTTPException(429, "The line is full for today. Please use the contact form.")
+        call = calls.start(db, data.language)
+        return {"key": call.key, "reply": call.lines[0]["text"]}
+
+    @app.post("/api/call/{key}/say", dependencies=[Depends(RateLimit(200, 600))])
+    def say(key: str, data: calls.SayIn, db=Depends(open_line), place=Depends(called_company)):
+        call = current_call(key, db)
+        if call.status != "open":
+            raise HTTPException(409, "This call is over.")
+        return calls.say(db, place.llm, call, data.text.strip() or "...")
+
+    @app.post("/api/call/{key}/end")
+    def end_call(key: str, db=Depends(open_line)):
+        call = current_call(key, db)
+        calls.finish(db, call)
+        db.commit()
+        return {"reply": calls.WORDS[call.language]["bye"]}
+
+    def caller_key(request: Request, db=Depends(own_database)):
+        if not calls.right_key(db, request.headers.get("authorization")):
+            raise HTTPException(401, "The key is not right.")
+
+    outside = [Depends(RateLimit(120, 600)), Depends(caller_key)]
+
+    @app.post("/api/calls", dependencies=outside, status_code=201)
+    def report_call(data: calls.OutsideCall, db=Depends(own_database)):
+        try:
+            call = calls.from_outside(db, data)
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        return {"call": call.id, "ticket": call.ticket_id}
+
+    @app.post("/api/calls/look", dependencies=outside)
+    def look_for_call(data: calls.LookIn, db=Depends(own_database)):
+        return calls.look(db, data.question)
+
+    @app.get("/call")
+    def call_page():
+        return FileResponse(STATIC / "call.html")
 
     @app.post("/api/runs", dependencies=signed_in, status_code=201)
     def start_run(data: RunIn, db=Depends(database), place=Depends(office)):

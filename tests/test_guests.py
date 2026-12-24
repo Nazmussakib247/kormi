@@ -76,10 +76,10 @@ def test_everything_not_on_the_list_is_closed(app):
     open_to_all = {"/api/login", "/api/logout", "/api/demo", "/api/contact", "/api/public"}
     checked = 0
     for path, methods in app.openapi()["paths"].items():
-        if not path.startswith("/api/") or path in open_to_all or path.startswith("/api/call"):
+        if not path.startswith("/api/") or path in open_to_all or path.startswith("/api/call/") or path in ("/api/call", "/api/calls/look"):
             continue
         real = path
-        for name in ("lead_id", "memory_id", "run_id", "task_id", "item_id", "invoice_id", "ticket_id", "post_id", "provider_id", "routine_id", "document_id", "candidate_id", "job_id", "pull_id"):
+        for name in ("lead_id", "memory_id", "run_id", "task_id", "item_id", "invoice_id", "ticket_id", "post_id", "provider_id", "routine_id", "document_id", "call_id", "candidate_id", "job_id", "pull_id"):
             real = real.replace("{%s}" % name, "1")
         real = real.replace("{name}", "staff")
         assert "{" not in real, path

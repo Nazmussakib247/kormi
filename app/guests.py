@@ -21,7 +21,7 @@ log = logging.getLogger("kormi.guests")
 
 # What a visitor may use. Anything that is not on this list is closed, also what gets added later.
 ALLOWED = re.compile(r"^/(api/(overview|company|leads(/\d+)?|memories(/\d+)?|runs(/\d+(/stop|/resume)?)?|tasks/\d+/decision|books/summary"
-                     r"|records/\w+(/\d+)?|invoices(/\d+(/payment)?)?|tickets(/\d+)?|picture|posts(/\d+(/publish)?)?|results|documents(/\d+)?|ask|jobs(/\d+(/screen)?)?|candidates/\d+)|invoice/\d+)$")
+                     r"|records/\w+(/\d+)?|invoices(/\d+(/payment)?)?|tickets(/\d+)?|picture|posts(/\d+(/publish)?)?|results|documents(/\d+)?|ask|jobs(/\d+(/screen)?)?|candidates/\d+|calls(/\d+)?)|invoice/\d+)$")
 
 
 SAMPLES = [

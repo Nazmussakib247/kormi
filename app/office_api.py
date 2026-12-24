@@ -8,8 +8,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, EmailStr, Field, ValidationError
 from sqlalchemy import func, select
 
-from app import books, config, github, providers, routines, settings, telegram
-from app.db import AIProvider, Email, Invoice, MoneyEntry, Post, PullRequest, Routine, Run, Ticket, get_company, now
+from app import books, calls, config, github, providers, routines, settings, telegram
+from app.db import AIProvider, Call, Email, Invoice, MoneyEntry, Post, PullRequest, Routine, Run, Ticket, get_company, now
 from app.engine import Review
 from app.keys import lock, unlock
 from app.llm import parse_json
@@ -64,6 +64,10 @@ class ModelsIn(BaseModel):
 class RepoIn(BaseModel):
     token: str = Field(min_length=10, max_length=300)
     repo: str = Field(min_length=3, max_length=200)
+
+
+class SwitchIn(BaseModel):
+    on: bool
 
 
 class TokenIn(BaseModel):
@@ -233,7 +237,8 @@ def build(database, office):
 
     @api.get("/connections")
     def connections(db=Depends(database)):
-        return {"telegram": telegram.state(db), "github": github.state(db)}
+        return {"telegram": telegram.state(db), "github": github.state(db),
+                "calls": {"on": calls.turned_on(db), "has_key": bool(settings.get(db, "calls_key"))}}
 
     @api.put("/telegram")
     def connect_telegram(data: TokenIn, db=Depends(database)):
@@ -259,6 +264,30 @@ def build(database, office):
     @api.delete("/github", status_code=204)
     def disconnect_github(db=Depends(database)):
         settings.drop(db, *github.KEYS)
+        db.commit()
+
+    @api.get("/calls")
+    def list_calls(db=Depends(database)):
+        return [{c.key: getattr(call, c.key) for c in Call.__table__.columns if c.key != "key"} for call in db.scalars(select(Call).order_by(Call.id.desc()).limit(100))]
+
+    @api.delete("/calls/{call_id}", status_code=204)
+    def delete_call(call_id: int, db=Depends(database)):
+        db.delete(find(db, Call, call_id))
+        db.commit()
+
+    @api.put("/phone")
+    def switch_calls(data: SwitchIn, db=Depends(database)):
+        settings.put(db, "calls_on", "yes" if data.on else "no")
+        db.commit()
+        return {"on": data.on}
+
+    @api.post("/phone/key")
+    def make_calls_key(db=Depends(database)):
+        return {"key": calls.new_key(db)}
+
+    @api.delete("/phone/key", status_code=204)
+    def drop_calls_key(db=Depends(database)):
+        settings.drop(db, "calls_key")
         db.commit()
 
     @api.get("/pulls")

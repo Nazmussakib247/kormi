@@ -88,6 +88,7 @@ DEMO_FOR_VISITORS = env("DEMO_FOR_VISITORS", "false").lower() == "true"
 MAX_GUESTS = int(env("MAX_GUESTS", "15"))
 GUEST_MINUTES = int(env("GUEST_MINUTES", "45"))
 
+MAX_WEB_CALLS_PER_DAY = int(env("MAX_WEB_CALLS_PER_DAY", "40"))
 GITHUB_URL = env("GITHUB_URL", "https://api.github.com").rstrip("/")
 TELEGRAM_URL = env("TELEGRAM_URL", "https://api.telegram.org").rstrip("/")
 
