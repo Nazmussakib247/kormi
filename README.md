@@ -131,6 +131,10 @@ It searches once every 30 minutes, because the map servers are shared by everyon
 
 To search one place yourself, press "Find on the map", pick a kind of business and write a city, such as Khulna or "Leeds, United Kingdom". The lead generation agent uses the same search.
 
+The map on the Leads page shows where everything is. A country lights up when it has leads, and every lead is a lamp: yellow waits for you, green is accepted. Click a country to add it to the search. Click a lamp to read, accept or delete the lead. Write a city, press "Go" and then "Search this area" to see its businesses as rings, click the ones you want and add them.
+
+Close to the ground the map loads street pictures from OpenStreetMap, so its server sees which area you look at. Set `MAP_TILES` to another address, or leave it empty to load none.
+
 Before you write to a business in another country, check its rules. Many countries limit sales emails and messages to people who did not ask for them, and some want permission first.
 
  What an agent finds waits on the Leads page until you accept it. The name, phone number and website always come from the map and never from the model.
@@ -141,7 +145,7 @@ The free public map servers are often busy. The automatic search then tries the 
 2. Run `pip install -r requirements-map.txt`
 3. Run `python -m app.map_data bangladesh-latest.osm.pbf`
 
-After that, smaller towns work too. Map data is from OpenStreetMap contributors, under the ODbL licence. The list of cities is from GeoNames, under CC BY 4.0.
+After that, smaller towns work too. Map data is from OpenStreetMap contributors, under the ODbL licence. The list of cities is from GeoNames, under CC BY 4.0. The shapes of the countries are from Natural Earth.
 
 ## Test all 54 agents
 
@@ -173,4 +177,4 @@ With `DEMO_FOR_VISITORS=true` the sign in page gets a "Try the demo" button. Eac
 
 ## Built with
 
-Python, FastAPI, SQLAlchemy, Pydantic Monty and plain JavaScript, with the AI service you choose. Fonts: Anek by Ek Type (SIL Open Font License).
+Python, FastAPI, SQLAlchemy, Pydantic Monty and plain JavaScript, with the AI service you choose. The map uses Leaflet and Leaflet.markercluster, see `app/static/map/licenses.txt`. Fonts: Anek by Ek Type (SIL Open Font License).

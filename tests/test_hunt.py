@@ -220,3 +220,47 @@ def test_owner_sets_the_search(tmp_path, sessions, monkeypatch, caplog):
     assert "MY-SECRET-KEY" not in r.text + client.get("/api/hunt").text + caplog.text and client.get("/api/hunt").json()["own_server"]
     client.delete("/api/map-server")
     assert client.get("/api/hunt").json()["own_server"] is False
+
+
+@pytest.fixture
+def owner(sessions, monkeypatch):
+    monkeypatch.setattr(config, "OWNER_PASSWORD", "a good password")
+    client = TestClient(create_app(sessions, DemoLLM(delay=0), start_worker=False))
+    client.post("/api/login", json={"password": "a good password"})
+    return client
+
+
+def test_map_shows_leads_searched_cities_and_the_next_one(owner, sessions):
+    with sessions() as db:
+        switch_on(db, ["GB"])
+        go(db, Map(2), 2)
+        db.add(Lead(company="Typed in by hand"))
+        db.commit()
+    m = owner.get("/api/leads/map").json()
+    assert len(m["leads"]) == 4 and {l["status"] for l in m["leads"]} == {"found"} and m["leads"][0]["lat"] == 1
+    assert {s["name"]: s["added"] for s in m["searched"]} == {"London": 2, "Birmingham": 2}
+    assert m["next"]["lat"] and m["countries"]["GB"] == "United Kingdom"
+    hunt_off = owner.put("/api/hunt", json={"active": False, "countries": [], "kinds": ["gym"], "per_day": 10})
+    assert hunt_off.status_code == 200 and owner.get("/api/leads/map").json()["next"] is None
+
+
+def test_owner_searches_the_part_of_the_map_on_the_screen(owner, sessions, monkeypatch):
+    fake = Map(3)
+    monkeypatch.setattr(places, "ask", lambda query, own="": fake(query))
+    spot = owner.get("/api/map/city", params={"name": "Leeds"}).json()
+    assert (spot["name"], spot["country"]) == ("Leeds", "GB") and owner.get("/api/map/city", params={"name": "Nowhereville"}).status_code == 404
+    area = {"kind": "bakery", "lat": 53.81, "lon": -1.55, "radius": 900}
+    shops = owner.post("/api/map/around", json=area).json()
+    assert "around:900,53.81,-1.55" in fake.queries[0] and {s["country"] for s in shops} == {"GB"}
+    assert owner.post("/api/map/add", json={"place_ids": [shops[0]["id"]]}).json() == {"added": 1}
+    assert [s["is_lead"] for s in owner.post("/api/map/around", json=area).json()].count(True) == 1 and len(fake.queries) == 1
+    for wrong in ({"kind": "spaceport"}, {"radius": 90000}, {"lat": 95}):
+        assert owner.post("/api/map/around", json={**area, **wrong}).status_code == 422
+
+
+def test_only_the_street_server_may_send_pictures(owner):
+    r = owner.get("/")
+    assert "img-src 'self' data: blob: https://tile.openstreetmap.org;" in r.headers["content-security-policy"]
+    assert r.headers["referrer-policy"] == "strict-origin-when-cross-origin"
+    shapes = owner.get("/static/map/countries.json").json()["features"]
+    assert {f["properties"]["code"] for f in shapes} >= {"BD", "GB", "US", "SG", "FJ", "RU"} and len(shapes) > 230

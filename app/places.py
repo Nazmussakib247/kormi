@@ -140,9 +140,9 @@ def search(db, kind, place, send=None):
     return search_around(db, kind, find_city(db, place), send)
 
 
-def search_around(db, kind, city, send=None, reachable=False):
+def search_around(db, kind, city, send=None, reachable=False, radius=None):
     """With reachable, the map server only sends businesses that have a phone or email and show no website."""
-    centre, radius = (city.lat, city.lon), radius_of(city)
+    centre, radius = (city.lat, city.lon), radius or radius_of(city)
     if covered(db, centre):
         found = [p for p in search_file(db, kind, centre, radius) if not reachable or ((p.phone or p.email) and not p.website)]
     else:

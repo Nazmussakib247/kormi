@@ -172,6 +172,26 @@ class Hunter(threading.Thread):
         self.wake.set()
 
 
+def on_the_map(db):
+    """Where the leads and the searched cities are."""
+    leads = db.execute(select(Lead, Place.lat, Place.lon).join(Place, Place.id == Lead.place_id).order_by(Lead.id.desc()).limit(3000)).all()
+    searched = {}
+    for name, code, added in db.execute(select(HuntStep.city, HuntStep.country, HuntStep.added).order_by(HuntStep.id.desc()).limit(3000)):
+        city = world.find(name, code)
+        if city:
+            spot = searched.setdefault((name, code), {"name": name, "country": code, "lat": city.lat, "lon": city.lon, "added": 0})
+            spot["added"] += added
+    hunt = get(db)
+    target = where_next(hunt) if hunt.active else None
+    return {
+        "leads": [{"id": l.id, "name": l.company or l.person, "phone": l.phone, "email": l.email, "status": l.status, "score": l.score, "country": l.country,
+                   "notes": l.notes, "blocked": l.do_not_contact, "place": l.place_id, "lat": lat, "lon": lon} for l, lat, lon in leads],
+        "searched": list(searched.values()),
+        "next": {"kind": target[1], "name": target[0].name, "lat": target[0].lat, "lon": target[0].lon} if target else None,
+        "countries": world.countries(), "kinds": list(places.KINDS), "tiles": config.MAP_TILES,
+    }
+
+
 def state(db):
     hunt = get(db)
     steps = db.scalars(select(HuntStep).order_by(HuntStep.id.desc()).limit(6)).all()

@@ -1,6 +1,7 @@
 """Where the cities of the world are. The list comes from GeoNames (CC BY 4.0) and has every city above 15,000 people."""
 
 import gzip
+import math
 import unicodedata
 from collections import namedtuple
 from functools import lru_cache
@@ -51,6 +52,12 @@ def find(name, country=None):
     """The biggest city with this name. A city whose own name it is comes before one that is only also called so."""
     found = [c for c in load()[1].get(plain(name), []) if country in (None, c.country)]
     return max(found, key=lambda c: (plain(c.name) == plain(name), c.people), default=None)
+
+
+def nearest(lat, lon):
+    """The city closest to a point."""
+    side = math.cos(math.radians(lat))
+    return min(load()[0], key=lambda c: (c.lat - lat) ** 2 + (((c.lon - lon + 180) % 360 - 180) * side) ** 2)
 
 
 @lru_cache(maxsize=8)

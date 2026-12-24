@@ -495,9 +495,9 @@ function input(name, label, props = {}) {
 }
 
 async function showLeads() {
-  const [leads, hunt] = await Promise.all([api("GET", "/leads"), state.overview.guest ? null : api("GET", "/hunt")]);
+  const [leads, places, hunt] = await Promise.all([api("GET", "/leads"), api("GET", "/leads/map"), state.overview.guest ? null : api("GET", "/hunt")]);
   if (state.page !== "leads") return;
-  const names = hunt?.all_countries || {};
+  const names = places.countries;
   const found = leads.filter((l) => l.status === "found");
   const list = leads.filter((l) => l.status !== "found");
   page.replaceChildren(h("div", { className: "content" },
@@ -506,6 +506,7 @@ async function showLeads() {
         !state.overview.guest && h("button", { onclick: importDialog }, "Import a list"), h("button", { onclick: addDialog }, "Add lead"),
         !state.overview.guest && h("button", { className: "main", onclick: () => mapDialog().catch((e) => toast(e.message)) }, "Find on the map"))),
     h("p", { className: "intro" }, "People who may become customers. They come from the map, from your public ", h("a", { href: "/contact", target: "_blank" }, "contact form"), " or from what you add here."),
+    leadMap.show(places, hunt),
     hunt && huntView(hunt),
     found.length > 0 && foundView(found, names),
     list.length > 0 && found.length > 0 && h("h2", { className: "lift-title" }, "Your leads"),
@@ -576,7 +577,7 @@ function leadCard(lead, countryNames = {}) {
     h("div", { className: "grow" }, h("p", {}, lead.notes), lead.reason && h("p", { className: "hint" }, lead.reason)),
     h("p", { className: "state" }, lead.do_not_contact ? "Do not contact" : { found: "Waiting for you", new: "New", good: "Good fit", weak: "Weak fit", contacted: "Contacted" }[lead.status]),
     h("div", { className: "row" },
-      lead.place_id && h("a", { className: "map-link", href: `https://www.openstreetmap.org/${lead.place_id}`, target: "_blank", rel: "noopener" }, "See on the map"),
+      lead.place_id && h("button", { className: "plain", onclick: () => leadMap.focus(lead.id) }, "Show on the map"),
       lead.status === "found" && h("button", { className: "main", onclick: change(() => api("PATCH", `/leads/${lead.id}`, { accepted: true })) }, "Accept"),
       lead.status !== "found" && h("button", { className: "plain", onclick: change(() => api("PATCH", `/leads/${lead.id}`, { do_not_contact: !lead.do_not_contact })) }, lead.do_not_contact ? "Allow contact" : "Do not contact"),
       h("button", {

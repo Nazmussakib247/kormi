@@ -13,14 +13,14 @@ from pathlib import Path
 from app import config, routines
 from app import documents, hiring
 from app.books import InvoiceIn, Line, new_invoice, receive
-from app.db import Company, Job, Lead, MoneyEntry, Project, Run, Staff, Thing, Ticket, make_session_factory
+from app.db import Company, Job, Lead, MoneyEntry, Place, Project, Run, Staff, Thing, Ticket, make_session_factory
 from app.demo import DemoLLM
 from app.engine import Engine, Worker
 
 log = logging.getLogger("kormi.guests")
 
 # What a visitor may use. Anything that is not on this list is closed, also what gets added later.
-ALLOWED = re.compile(r"^/(api/(overview|company|leads(/\d+)?|memories(/\d+)?|runs(/\d+(/stop|/resume)?)?|tasks/\d+/decision|books/summary"
+ALLOWED = re.compile(r"^/(api/(overview|company|leads(/\d+|/map|/found)?|map/city|memories(/\d+)?|runs(/\d+(/stop|/resume)?)?|tasks/\d+/decision|books/summary"
                      r"|records/\w+(/\d+)?|invoices(/\d+(/payment)?)?|tickets(/\d+)?|picture|posts(/\d+(/publish)?)?|results|documents(/\d+)?|ask|jobs(/\d+(/screen)?)?|candidates/\d+|calls(/\d+)?)|invoice/\d+)$")
 
 
@@ -39,6 +39,15 @@ CVS = [
     "Rakib Hasan\nMobile: 01700000002\nEmail: rakib@example.com\nDate of birth: 1 January 1999\n\nExperience\nOne year of HTML, CSS and JavaScript for landing pages.\n"
     "Learning Python with small projects.\n\nEducation\nDiploma in Computer Technology, 2021",
     "Mim Sultana\nMobile: 01700000003\nEmail: mim@example.com\n\nExperience\nThree years as an accounts assistant. Good with Excel.\n\nEducation\nBBA in Accounting, 2020",
+]
+
+
+# Invented shops around the world, so the map has something to show.
+SHOPS = [
+    ("Lakeside Dental", "dentist", "GB", 53.7996, -1.5492, "found", 82), ("Harbour Bakes", "bakery", "GB", 53.4808, -2.2426, "found", 64), ("Studio Verde", "beauty salon", "IT", 45.4643, 9.1895, "found", 71),
+    ("Casa Nadi", "restaurant", "ES", 41.3888, 2.159, "found", 58), ("Maple Gym", "gym", "CA", 43.7001, -79.4163, "found", 77), ("Bay Furniture", "furniture shop", "US", 37.7749, -122.4194, "found", 66),
+    ("Sunrise Clinic", "clinic", "KE", -1.2833, 36.8167, "found", 74), ("Palm Travel", "travel agency", "AE", 25.0772, 55.3093, "good", 80), ("Merlion Cafe", "cafe", "SG", 1.2897, 103.8501, "found", 69),
+    ("Rupsha Sweets", "bakery", "BD", 22.8158, 89.5686, "good", 88), ("Padma Pharmacy", "pharmacy", "BD", 23.8103, 90.4125, "contacted", 75), ("Wattle Homes", "real estate", "AU", -33.8678, 151.2073, "found", 61),
 ]
 
 
@@ -130,6 +139,11 @@ def fill(office):
             hiring.add(db, job, text)
         for name, level, text in SAMPLES:
             documents.add_text(db, name, text, level)
+        for number, (name, kind, country, lat, lon, status, score) in enumerate(SHOPS, 1):
+            place = Place(id=f"sample/{number}", kind=kind, name=name, country=country, lat=lat, lon=lon)
+            db.add(place)
+            db.add(Lead(company=name, place_id=place.id, country=country, status=status, score=score, source="map",
+                        notes=f"Invented {kind} for this demo. No website on the map.", reason="Fits our services and shows no website."))
         db.commit()
     office.llm.delay, delay = 0, office.llm.delay
     # Work ahead until the first decision, so the visitor finds the office busy and not empty.

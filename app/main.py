@@ -8,14 +8,16 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+import httpx
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import calls, config, files_api, hunt, mailer, office_api, places, routines
+from app import calls, config, files_api, hunt, mailer, office_api, places, routines, world
 from app.agents import AGENTS, DEPARTMENTS
 from app.db import Call, Candidate, Email, ExamResult, Job, Lead, Memory, Note, Place, PullRequest, Run, Task, Ticket, ToolUse, get_company, make_session_factory, now
 from app.demo import DemoLLM
@@ -79,6 +81,13 @@ class MapSearchIn(BaseModel):
     place: str = Field(min_length=2, max_length=80)
 
 
+class AroundIn(BaseModel):
+    kind: str = Field(max_length=40)
+    lat: float = Field(ge=-85, le=85)
+    lon: float = Field(ge=-180, le=180)
+    radius: int = Field(ge=200, le=10000)
+
+
 class MapAddIn(BaseModel):
     place_ids: list[str] = Field(min_length=1, max_length=60)
 
@@ -134,6 +143,7 @@ def create_app(sessions=None, llm=None, start_worker=True):
         guests.close_all()
 
     app = FastAPI(title=config.APP_NAME, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(GZipMiddleware, minimum_size=2000)
     app.add_middleware(
         SessionMiddleware, secret_key=config.SECRET_KEY, same_site="strict",
         https_only=config.COOKIE_SECURE, max_age=7 * 24 * 3600,
@@ -326,6 +336,31 @@ def create_app(sessions=None, llm=None, start_worker=True):
             found = places.search(db, data.kind, data.place)
         except places.PlacesError as e:
             raise HTTPException(503 if "busy" in str(e) else 422, str(e))
+        known = set(db.scalars(select(Lead.place_id).where(Lead.place_id != "")))
+        return [{**row(p), "is_lead": p.id in known} for p in found]
+
+    @app.get("/api/leads/map", dependencies=signed_in)
+    def lead_map(db=Depends(database)):
+        return hunt.on_the_map(db)
+
+    @app.get("/api/map/city", dependencies=signed_in)
+    def go_to_city(name: str = Query(min_length=2, max_length=80), db=Depends(database)):
+        try:
+            return places.find_city(db, name)._asdict()
+        except places.PlacesError as e:
+            raise HTTPException(404, str(e))
+
+    @app.post("/api/map/around", dependencies=signed_in)
+    def search_around(data: AroundIn, db=Depends(database)):
+        """The part of the map the owner is looking at."""
+        if data.kind not in places.KINDS:
+            raise HTTPException(422, "Choose a kind of business from the list.")
+        near = world.nearest(data.lat, data.lon)
+        spot = near._replace(lat=round(data.lat, 3), lon=round(data.lon, 3))
+        try:
+            found = places.search_around(db, data.kind, spot, radius=data.radius)
+        except places.PlacesError as e:
+            raise HTTPException(503, str(e))
         known = set(db.scalars(select(Lead.place_id).where(Lead.place_id != "")))
         return [{**row(p), "is_lead": p.id in known} for p in found]
 
@@ -525,12 +560,15 @@ def create_app(sessions=None, llm=None, start_worker=True):
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
+    tiles = f" https://{httpx.URL(config.MAP_TILES).host}" if config.MAP_TILES.startswith("https://") else ""
+
     @app.middleware("http")
     async def headers(request, call_next):
         response = await call_next(request)
-        response.headers.setdefault("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'")
+        response.headers.setdefault("Content-Security-Policy", f"default-src 'self'; img-src 'self' data: blob:{tiles}; frame-ancestors 'none'")
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Referrer-Policy"] = "same-origin"
+        # OpenStreetMap wants to know which site shows its map. It gets the address of the site, not of the page.
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         return response
 
     return app

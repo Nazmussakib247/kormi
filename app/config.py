@@ -81,6 +81,8 @@ MAP_SERVERS = env(
 MAP_CONTACT = env("MAP_CONTACT")
 # How often the automatic search asks a map server. The public ones are shared by everyone, so keep it low.
 MAP_SEARCHES_PER_DAY = int(env("MAP_SEARCHES_PER_DAY", "48"))
+# Streets on the lead map when you zoom in. Empty means only the shapes of the countries.
+MAP_TILES = env("MAP_TILES", "https://tile.openstreetmap.org/{z}/{x}/{y}.png")
 # Phone numbers without a country code are read as numbers of this country.
 HOME_COUNTRY = env("HOME_COUNTRY", "BD").upper()
 
