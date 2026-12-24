@@ -56,6 +56,15 @@ AGENTS = {
              "The timeline has room for testing and fixes"),
         ),
         Agent(
+            "designer", "UI/UX designer",
+            "Plan user flows, describe screens and wireframes in words, and define colours, type and components.",
+            "developer",
+            ("Every screen has one clear main action",
+             "Covers phones, empty screens and error messages",
+             "Text contrast and keyboard use are considered",
+             "The developer could build it without guessing"),
+        ),
+        Agent(
             "developer", "Developer",
             "Design the solution, choose the stack and write code or technical specifications.",
             "qa",
@@ -90,10 +99,18 @@ AGENTS = {
         Agent(
             "finance", "Finance",
             "Prepare budgets, cost estimates, pricing models and invoice drafts.",
-            "legal",
+            "auditor",
             ("The arithmetic is right: recalculate every total",
              "Every assumption is listed",
              "Invented figures are marked as assumptions"),
+        ),
+        Agent(
+            "auditor", "Auditor",
+            "Recalculate figures, compare documents with each other and report mismatches, gaps and waste.",
+            "legal",
+            ("Each finding names the document and the exact figure",
+             "Shows the calculation behind every corrected number",
+             "Separates proven errors from things that only need a closer look"),
         ),
         Agent(
             "support", "Customer support",

@@ -1,4 +1,5 @@
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from sqlalchemy import select
@@ -86,6 +87,18 @@ def test_nobody_reviews_their_own_work():
     for agent in WORKERS.values():
         assert agent.reviewer in AGENTS
         assert agent.reviewer != agent.key
+
+
+def test_auditor_checks_the_finance_work(sessions):
+    _, llm, _ = start(sessions, plan(("finance", [])), work("The total cost of the project is 1100"), GOOD, REPORT)
+    role, system, prompt = llm.asked[2]
+    assert role == "reviewer" and "You are the Auditor agent" in system and "The total cost of the project is 1100" in prompt
+
+
+def test_readme_lists_the_real_team():
+    readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
+    for agent in WORKERS.values():
+        assert f"| {agent.name} | {AGENTS[agent.reviewer].name} |" in readme
 
 
 def test_rejected_work_goes_back_with_feedback_and_is_then_approved(sessions):

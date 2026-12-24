@@ -22,11 +22,13 @@ Emails wait for the owner by default. The Company page has a switch that lets th
 | Lead generation | Sales |
 | Sales | Legal and compliance |
 | Project manager | Developer |
+| UI/UX designer | Developer |
 | Developer | QA |
 | QA | Project manager |
 | DevOps | Developer |
 | HR | Legal and compliance |
-| Finance | Legal and compliance |
+| Finance | Auditor |
+| Auditor | Legal and compliance |
 | Customer support | QA |
 | Procurement | Finance |
 | Legal and compliance | Project manager |
