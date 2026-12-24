@@ -1,8 +1,8 @@
 """What the agents keep from earlier work, and which of it fits the task at hand."""
 from sqlalchemy import select
 
-from app import documents
 from app.db import Memory
+from app.office import documents
 
 SHOWN = 10
 OWNER_ALWAYS = 3

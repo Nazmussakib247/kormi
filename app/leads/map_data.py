@@ -1,7 +1,7 @@
 """Reads a map file once, so searches work without the public map servers.
 
     pip install -r requirements-map.txt
-    python -m app.map_data bangladesh-latest.osm.pbf
+    python -m app.leads.map_data bangladesh-latest.osm.pbf
 
 The file for Bangladesh is on https://download.geofabrik.de/asia/bangladesh.html
 """
@@ -12,7 +12,7 @@ import osmium
 from sqlalchemy import delete, insert
 
 from app.db import MapFile, MapSearch, MapTown, Place, make_session_factory, now
-from app.places import KINDS, SIZES, read
+from app.leads.places import KINDS, SIZES, read
 
 TAG_KINDS = {tuple(tag.split("=")): kind for kind, tags in reversed(KINDS.items()) for tag in tags}
 KEYS = sorted({key for key, _ in TAG_KINDS})

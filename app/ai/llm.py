@@ -8,9 +8,10 @@ import httpx
 from pydantic import ValidationError
 from sqlalchemy import select
 
-from app import config, providers
+from app import config
+from app.ai import providers
+from app.ai.keys import unlock
 from app.db import AIProvider
-from app.keys import unlock
 
 log = logging.getLogger("kormi.llm")
 

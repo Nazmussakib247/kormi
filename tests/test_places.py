@@ -2,11 +2,11 @@ import httpx
 import pytest
 from sqlalchemy import create_engine, select, text
 
-from app import map_data, places
-from app.agents import AGENTS
 from app.db import Company, Lead, make_session_factory
-from app.engine import Action
-from app.towns import OTHER_NAMES, TOWNS
+from app.leads import map_data, places
+from app.leads.towns import OTHER_NAMES, TOWNS
+from app.team.agents import AGENTS
+from app.team.engine import Action
 from tests.test_engine import GOOD, REPORT, load, plan, start, use, work
 
 SHOPS = [

@@ -1,11 +1,11 @@
 import pytest
 from sqlalchemy import select
 
-from app.agents import AGENTS
 from app.db import Company, Email, Lead, Run
-from app.engine import Action, owner_decision, send_queued_emails
-from app.places import whatsapp_number
-from app.tools import tools_for
+from app.leads.places import whatsapp_number
+from app.team.agents import AGENTS
+from app.team.engine import Action, owner_decision, send_queued_emails
+from app.team.tools import tools_for
 from tests.departments.common import Case, check_agent, office, run_goal, staff
 from tests.test_engine import GOOD, REPORT, plan, use, work
 
@@ -91,7 +91,7 @@ def test_email_waits_for_the_owner_then_goes_once_and_not_again_for_days():
     with office() as sessions:
         db, run, (task,), llm = run_goal(sessions, plan(("sales_executive", [])), work("An email to Rina.", CASES["sales_executive"].actions), GOOD)
         assert run.status == "waiting_owner"
-        from app.engine import Engine
+        from app.team.engine import Engine
         owner_decision(db, Engine(sessions, llm), task, "approve")
         sent = []
         send_queued_emails(sessions, lambda *a: sent.append(a))

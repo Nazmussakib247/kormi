@@ -149,19 +149,19 @@ The free public map servers are often busy. The automatic search then tries the 
 
 1. Download `bangladesh-latest.osm.pbf` from https://download.geofabrik.de/asia/bangladesh.html
 2. Run `pip install -r requirements-map.txt`
-3. Run `python -m app.map_data bangladesh-latest.osm.pbf`
+3. Run `python -m app.leads.map_data bangladesh-latest.osm.pbf`
 
 After that, smaller towns work too. Map data is from OpenStreetMap contributors, under the ODbL licence. The list of cities is from GeoNames, under CC BY 4.0. The shapes of the countries are from Natural Earth.
 
 ## Test all 54 agents
 
 ```
-python -m app.exam
+python -m app.team.exam
 ```
 
 Every agent gets one real task, such as a salary sheet or a contract line to check. Code checks the figures and facts it can check, and the reviewer model marks the rest. The exam needs an AI service. If the free limit runs out, run the same command later and it goes on from there.
 
-`python -m app.exam --agent cfo` tests one agent again. `--show` prints the results. The office shows them too when you click a room.
+`python -m app.team.exam --agent cfo` tests one agent again. `--show` prints the results. The office shows them too when you click a room.
 
 ## Put it online
 

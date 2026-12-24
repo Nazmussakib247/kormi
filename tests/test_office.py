@@ -8,15 +8,17 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select, text
 
-from app import books, config, sandbox
-from app.agents import AGENTS
-from app.books import InvoiceIn, Line, MoneyIn
+from app import config
+from app.ai.demo import DemoLLM
+from app.ai.llm import LLM, Brain, LLMError, parse_json
 from app.db import AIProvider, Company, Email, Invoice, MoneyEntry, Post, Run, Staff, Thing, Ticket, make_session_factory
-from app.demo import DemoLLM
-from app.engine import Action, Engine, Review, owner_decision, send_queued_emails
-from app.llm import LLM, Brain, LLMError, parse_json
 from app.main import create_app
-from app.picture import Picture, draw
+from app.office import books
+from app.office.books import InvoiceIn, Line, MoneyIn
+from app.team import sandbox
+from app.team.agents import AGENTS
+from app.team.engine import Action, Engine, Review, owner_decision, send_queued_emails
+from app.team.picture import Picture, draw
 from tests.test_engine import GOOD, REPORT, load, plan, start, use, work
 
 TODAY = date.today()

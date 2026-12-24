@@ -25,7 +25,7 @@ class Picture(BaseModel):
 
 @lru_cache
 def fonts():
-    folder = Path(__file__).parent / "static"
+    folder = Path(__file__).parent.parent / "static"
     face = '@font-face{{font-family:"Anek";font-weight:100 800;src:url(data:font/woff2;base64,{}) format("woff2"){}}}'
     read = lambda name: base64.b64encode((folder / name).read_bytes()).decode()
     return face.format(read("anek-latin.woff2"), "") + face.format(read("anek-bangla.woff2"), ";unicode-range:U+0951-0952,U+0964-0965,U+0980-09FE,U+200C-200D")

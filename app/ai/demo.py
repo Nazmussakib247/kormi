@@ -4,12 +4,12 @@ import json
 import re
 import time
 
-from app.answers import Answer, SearchWords
-from app.documents import MARK, related, tokens
-from app.calls import CallReply
-from app.hiring import PHONE, Point
-from app.picture import Picture
-from app.engine import Action, Plan, PlannedTask, Report, Review, ReviewStep, Work, WorkStep
+from app.office.answers import Answer, SearchWords
+from app.office.calls import CallReply
+from app.office.documents import MARK, related, tokens
+from app.office.hiring import PHONE, Point
+from app.team.engine import Action, Plan, PlannedTask, Report, Review, ReviewStep, Work, WorkStep
+from app.team.picture import Picture
 
 
 FILLER = {"experience", "knowledge", "knows", "know", "built", "such", "year", "years", "good", "database"}

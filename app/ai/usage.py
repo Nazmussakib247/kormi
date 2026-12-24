@@ -5,8 +5,8 @@ from datetime import timedelta
 from sqlalchemy import func, select
 
 from app import config
+from app.ai.llm import LLMError
 from app.db import Usage, now
-from app.llm import LLMError
 
 
 def check_limit(db):

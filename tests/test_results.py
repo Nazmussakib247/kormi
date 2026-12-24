@@ -3,12 +3,12 @@ import pytest
 from sqlalchemy import select
 
 from app import config
+from app.ai.keys import lock
+from app.ai.llm import LLM
+from app.ai.providers import Answer, connect
 from app.db import AIProvider, Company, Run, Usage, make_session_factory
-from app.engine import Engine
-from app.keys import lock
-from app.llm import LLM
-from app.providers import Answer, connect
-from app.results import results
+from app.team.engine import Engine
+from app.team.results import results
 from tests.test_engine import BAD, GOOD, REPORT, FakeLLM, load, plan, start, work
 
 

@@ -2,12 +2,13 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from app import config, hiring
+from app import config
+from app.ai.demo import DemoLLM
 from app.db import Candidate, Company, Job, make_session_factory
-from app.demo import DemoLLM
-from app.engine import Action, Engine
-from app.hiring import Point
 from app.main import create_app
+from app.office import hiring
+from app.office.hiring import Point
+from app.team.engine import Action, Engine
 from tests.test_engine import GOOD, REPORT, FakeLLM, load, plan, start, use, work
 
 CV = """CURRICULUM VITAE

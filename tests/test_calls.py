@@ -4,12 +4,13 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from app import calls, config, documents
-from app.calls import CallReply
+from app import config
+from app.ai.demo import DemoLLM
+from app.ai.llm import LLMError
 from app.db import Call, Company, Ticket, make_session_factory, now
-from app.demo import DemoLLM
-from app.llm import LLMError
 from app.main import create_app
+from app.office import calls, documents
+from app.office.calls import CallReply
 from tests.test_engine import FakeLLM
 
 

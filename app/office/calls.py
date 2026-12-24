@@ -11,10 +11,12 @@ from typing import Literal
 from pydantic import BaseModel, EmailStr, Field, TypeAdapter, ValidationError
 from sqlalchemy import func, select
 
-from app import config, documents, settings, usage
-from app.agents import AGENTS
+from app import config, settings
+from app.ai import usage
+from app.ai.llm import LLMError
 from app.db import Call, Ticket, get_company, now
-from app.llm import LLMError
+from app.office import documents
+from app.team.agents import AGENTS
 
 log = logging.getLogger("kormi.calls")
 MAX_TURNS = 20

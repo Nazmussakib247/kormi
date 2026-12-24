@@ -8,17 +8,21 @@ from typing import Literal
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
-from app import calls, config, documents, github, hiring, mailer, memory, routines, usage
-from app.agents import AGENTS, CEO, DEPARTMENTS, WORKERS
-from app.code_checks import broken_python, leaked_secret, python_blocks
-from app.books import InvoiceIn, at_a_glance, new_invoice
+from app import config
+from app.ai import usage
+from app.ai.llm import LLMError
+from app.connect import github, mailer
 from app.db import Candidate, Email, Lead, Memory, Note, Place, Post, Run, Task, Ticket, ToolUse, get_company, now
-from app.llm import LLMError
-from app.picture import Picture
-from app.places import whatsapp_number
-from app.tables import wrong_total
-from app.world import countries
-from app.tools import PART_SIZE, Context, about, label, levels, tools_for, use
+from app.leads.places import whatsapp_number
+from app.leads.world import countries
+from app.office import calls, documents, hiring
+from app.office.books import InvoiceIn, at_a_glance, new_invoice
+from app.team import memory, routines
+from app.team.agents import AGENTS, CEO, DEPARTMENTS, WORKERS
+from app.team.code_checks import broken_python, leaked_secret, python_blocks
+from app.team.picture import Picture
+from app.team.tables import wrong_total
+from app.team.tools import PART_SIZE, Context, about, label, levels, tools_for, use
 
 log = logging.getLogger("kormi.engine")
 

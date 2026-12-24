@@ -4,8 +4,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import config
+from app.ai.demo import DemoLLM
 from app.db import make_session_factory
-from app.demo import DemoLLM
 from app.main import create_app
 
 COMPANY = {"name": "Test IT", "services": "Websites", "auto_send": False}

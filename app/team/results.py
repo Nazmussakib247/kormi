@@ -5,8 +5,8 @@ from datetime import timedelta
 
 from sqlalchemy import select
 
-from app.agents import AGENTS
 from app.db import Note, Run, Task, Usage, now
+from app.team.agents import AGENTS
 
 
 def share(part, whole):

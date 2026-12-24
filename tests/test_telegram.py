@@ -4,9 +4,10 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import select
 
-from app import config, settings, telegram
+from app import config, settings
+from app.connect import telegram
 from app.db import Company, Email, Lead, Run, Setting, Task, make_session_factory, now
-from app.engine import Engine
+from app.team.engine import Engine
 from tests.test_engine import GOOD, REPORT, FakeLLM, email_action, plan, work
 
 TOKEN = "123456:secret-bot-token"

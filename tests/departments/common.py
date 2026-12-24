@@ -8,14 +8,16 @@ from unittest.mock import patch
 
 from sqlalchemy import select
 
-from app import documents, github, hiring, settings
-from app.agents import AGENTS, DEPARTMENTS
-from app.books import InvoiceIn, Line, new_invoice
+from app import settings
+from app.connect import github
 from app.db import Company, Job, Lead, MapFile, Memory, MoneyEntry, Note, Place, Project, Run, Staff, Task, Thing, Ticket, ToolUse, make_session_factory
-from app.engine import Engine, Review
-from app.exam import examine
-from app.exam_tasks import COMPANY, LEADS
-from app.tools import TOOLS, tools_for
+from app.office import documents, hiring
+from app.office.books import InvoiceIn, Line, new_invoice
+from app.team.agents import AGENTS, DEPARTMENTS
+from app.team.engine import Engine, Review
+from app.team.exam import examine
+from app.team.exam_tasks import COMPANY, LEADS
+from app.team.tools import TOOLS, tools_for
 from tests.test_engine import GOOD, REPORT, FakeLLM, plan, use, work
 
 SENT_BACK = Review(approved=False, score=4, feedback="Name the exact next step.")
@@ -127,7 +129,7 @@ def reviewer_sums(agent):
 
 
 def type_step(tool, **arguments):
-    from app.engine import ReviewStep
+    from app.team.engine import ReviewStep
     return ReviewStep(tool=tool, arguments=arguments)
 
 

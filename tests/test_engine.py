@@ -5,13 +5,13 @@ import pytest
 from sqlalchemy import select
 
 from app import config
-from app.agents import AGENTS, DEPARTMENTS, WORKERS
 from app.db import Company, Email, Lead, Memory, Note, Run, Task, ToolUse, make_session_factory, now
-from app.engine import (
+from app.team.agents import AGENTS, DEPARTMENTS, WORKERS
+from app.team.engine import (
     Action, Engine, Plan, PlannedTask, Report, Review, ReviewStep, Work, WorkStep, owner_decision, send_queued_emails,
 )
-from app.llm import LLM, LLMError
-from app.tools import ToolError, calculate
+from app.ai.llm import LLM, LLMError
+from app.team.tools import ToolError, calculate
 
 
 class FakeLLM:

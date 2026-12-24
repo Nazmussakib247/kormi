@@ -8,13 +8,18 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, EmailStr, Field, ValidationError
 from sqlalchemy import func, select
 
-from app import books, calls, config, github, hunt, places, providers, routines, settings, telegram, world
+from app import config, settings
+from app.ai import providers
+from app.ai.keys import lock, unlock
+from app.ai.llm import parse_json
+from app.connect import github, telegram
 from app.db import AIProvider, Call, Email, Invoice, MoneyEntry, Post, PullRequest, Routine, Run, Ticket, get_company, now
-from app.engine import Review
-from app.keys import lock, unlock
-from app.llm import parse_json
-from app.picture import Picture, draw
-from app.results import results
+from app.leads import hunt, places, world
+from app.office import books, calls
+from app.team import routines
+from app.team.engine import Review
+from app.team.picture import Picture, draw
+from app.team.results import results
 
 
 class PaymentIn(BaseModel):

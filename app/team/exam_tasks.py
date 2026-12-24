@@ -6,8 +6,8 @@ number(...) and says(...) are checked by code, so a confident wrong answer still
 import ast
 import re
 
-from app import sandbox
-from app.code_checks import python_blocks
+from app.team import sandbox
+from app.team.code_checks import python_blocks
 
 
 WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"]

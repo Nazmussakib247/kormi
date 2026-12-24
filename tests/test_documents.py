@@ -4,14 +4,15 @@ import docx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import config, documents
-from app.agents import AGENTS
-from app.answers import Answer, SearchWords, answer
+from app import config
+from app.ai.demo import DemoLLM
+from app.ai.llm import LLMError
 from app.db import Company, make_session_factory
-from app.demo import DemoLLM
-from app.llm import LLMError
 from app.main import create_app
-from app.tools import Context, use as run_tool
+from app.office import documents
+from app.office.answers import Answer, SearchWords, answer
+from app.team.agents import AGENTS
+from app.team.tools import Context, use as run_tool
 from tests.test_engine import GOOD, REPORT, FakeLLM, load, plan, start, use, work
 
 

@@ -12,8 +12,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app import config, settings
-from app.code_checks import leaked_secret
 from app.db import PullRequest, get_company
+from app.team.code_checks import leaked_secret
 
 log = logging.getLogger("kormi.github")
 KEYS = ("github_token", "github_repo", "github_branch")

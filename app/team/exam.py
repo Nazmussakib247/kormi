@@ -1,9 +1,9 @@
 """Gives every agent one real task and marks the answer.
 
-    python -m app.exam                  test the agents that have no result yet
-    python -m app.exam --agent cfo      test one agent again
-    python -m app.exam --again          test everyone again
-    python -m app.exam --show           print the results so far
+    python -m app.team.exam                  test the agents that have no result yet
+    python -m app.team.exam --agent cfo      test one agent again
+    python -m app.team.exam --again          test everyone again
+    python -m app.team.exam --show           print the results so far
 """
 
 import argparse
@@ -13,11 +13,11 @@ import tempfile
 from sqlalchemy import select
 
 from app import config
-from app.agents import AGENTS, CEO, DEPARTMENTS
+from app.ai.llm import LLM, LLMError
 from app.db import Company, ExamResult, Lead, Run, Task, make_session_factory, now
-from app.engine import HOUSE_RULES, Engine, Review, Work
-from app.exam_tasks import CEO_GOAL, COMPANY, LEADS, TASKS
-from app.llm import LLM, LLMError
+from app.team.agents import AGENTS, CEO, DEPARTMENTS
+from app.team.engine import HOUSE_RULES, Engine, Review, Work
+from app.team.exam_tasks import CEO_GOAL, COMPANY, LEADS, TASKS
 
 
 def examine(llm, key):
@@ -100,7 +100,7 @@ def show(results):
 
 
 def main(arguments=None, llm=None, sessions=None):
-    parser = argparse.ArgumentParser(prog="python -m app.exam")
+    parser = argparse.ArgumentParser(prog="python -m app.team.exam")
     parser.add_argument("--agent", choices=sorted(AGENTS), metavar="NAME", help="test one agent, for example cfo")
     parser.add_argument("--again", action="store_true", help="test everyone again")
     parser.add_argument("--show", action="store_true", help="only print the results so far")

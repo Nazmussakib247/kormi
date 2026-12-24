@@ -10,10 +10,10 @@ import httpx
 from sqlalchemy import select
 
 from app import config, settings
-from app.agents import AGENTS
 from app.db import Notice, Run, Task, get_company, now
-from app.engine import owner_decision
-from app.routines import BUSY
+from app.team.agents import AGENTS
+from app.team.engine import owner_decision
+from app.team.routines import BUSY
 
 log = logging.getLogger("kormi.telegram")
 KEYS = ("telegram_token", "telegram_chat", "telegram_code", "telegram_until", "telegram_offset", "telegram_note", "telegram_name")

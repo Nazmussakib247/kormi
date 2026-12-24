@@ -4,11 +4,12 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from app import config, hunt, places, world
+from app import config
+from app.ai.demo import DemoLLM
 from app.db import Company, Lead, Place, Run, Task, get_company, make_session_factory, now
-from app.demo import DemoLLM
-from app.engine import Action, Engine, why_not_message
+from app.leads import hunt, places, world
 from app.main import create_app
+from app.team.engine import Action, Engine, why_not_message
 from tests.test_engine import GOOD, REPORT, FakeLLM, load, work
 
 

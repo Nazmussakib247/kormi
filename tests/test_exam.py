@@ -1,12 +1,12 @@
 import pytest
 from sqlalchemy import select
 
-from app.agents import AGENTS, CEO
+from app.ai.llm import LLMError
 from app.db import ExamResult, Lead, make_session_factory
-from app.engine import Action, Work
-from app.exam import examine, main
-from app.exam_tasks import TASKS, has_python, never, number, ranks_leads, says, writes_to
-from app.llm import LLMError
+from app.team.agents import AGENTS, CEO
+from app.team.engine import Action, Work
+from app.team.exam import examine, main
+from app.team.exam_tasks import TASKS, has_python, never, number, ranks_leads, says, writes_to
 from tests.test_engine import BAD, GOOD, FakeLLM, plan, use, work
 
 

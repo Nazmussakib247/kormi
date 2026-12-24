@@ -2,8 +2,9 @@
 
 from pydantic import BaseModel, Field
 
-from app import documents, usage
+from app.ai import usage
 from app.db import get_company
+from app.office import documents
 
 
 class SearchWords(BaseModel):

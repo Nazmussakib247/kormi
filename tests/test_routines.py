@@ -3,8 +3,9 @@ from datetime import datetime, timedelta
 import pytest
 from sqlalchemy import select
 
-from app import config, routines
+from app import config
 from app.db import Company, Lead, Routine, Run, Ticket, make_session_factory
+from app.team import routines
 
 NOON = datetime(2026, 12, 24, 12, 0)  # a Thursday
 
@@ -115,7 +116,7 @@ def test_limit_per_day(sessions, monkeypatch):
 
 def test_routine_routes(sessions, monkeypatch):
     from fastapi.testclient import TestClient
-    from app.demo import DemoLLM
+    from app.ai.demo import DemoLLM
     from app.main import create_app
     monkeypatch.setattr(config, "OWNER_PASSWORD", "a good password")
     with sessions() as db:

@@ -11,9 +11,10 @@ import httpx
 import phonenumbers
 from sqlalchemy import select
 
-from app import config, settings, world
+from app import config, settings
 from app.db import MapFile, MapSearch, MapTown, Place, now
-from app.towns import OTHER_NAMES, TOWNS
+from app.leads import world
+from app.leads.towns import OTHER_NAMES, TOWNS
 
 log = logging.getLogger("kormi.places")
 

@@ -1,8 +1,8 @@
 from sqlalchemy import create_engine, inspect, select, text
 
-from app import memory
 from app.db import Memory, Note, Run, make_session_factory
-from app.engine import owner_decision
+from app.team import memory
+from app.team.engine import owner_decision
 from tests.test_engine import BAD, GOOD, REPORT, email_action, load, plan, sessions, start, work
 
 

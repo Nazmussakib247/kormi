@@ -5,8 +5,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app import config
+from app.ai.demo import DemoLLM
 from app.db import Company, Email, Lead, make_session_factory
-from app.demo import DemoLLM
 from app.guests import ALLOWED
 from app.main import create_app
 

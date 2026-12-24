@@ -1,7 +1,7 @@
 """Small settings the owner enters in the app, such as bot tokens. All of them are stored encrypted."""
 
+from app.ai.keys import lock, unlock
 from app.db import Setting
-from app.keys import lock, unlock
 
 
 def get(db, key):

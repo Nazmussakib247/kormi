@@ -7,9 +7,9 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 
-from app import answers, documents, hiring
+from app.ai.llm import LLMError
 from app.db import Candidate, Document, Job, Passage
-from app.llm import LLMError
+from app.office import answers, documents, hiring
 
 
 class DocumentChange(BaseModel):

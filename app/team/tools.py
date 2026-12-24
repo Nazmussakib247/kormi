@@ -6,9 +6,12 @@ from decimal import ROUND_HALF_UP, Decimal
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import or_, select
 
-from app import books, documents, github, hiring, places, sandbox, world
-from app.agents import AGENTS
+from app.connect import github
 from app.db import Candidate, Lead, Memory, Run, Task, now
+from app.leads import places, world
+from app.office import books, documents, hiring
+from app.team import sandbox
+from app.team.agents import AGENTS
 
 RESULT_LIMIT = 10000
 PART_SIZE = 8000
@@ -193,7 +196,7 @@ def read_task(ctx, data):
 
 
 def list_leads(ctx, data):
-    from app.engine import why_not_email, why_not_message
+    from app.team.engine import why_not_email, why_not_message
 
     leads = select(Lead).order_by(Lead.score.desc().nulls_first(), Lead.id)
     if data.query:

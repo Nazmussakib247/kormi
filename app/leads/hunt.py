@@ -6,9 +6,10 @@ from datetime import timedelta
 
 from sqlalchemy import func, select
 
-from app import config, places, world
+from app import config
 from app.db import Hunt, HuntStep, Lead, Place, Run, Task, get_company, now
-from app.routines import BUSY
+from app.leads import places, world
+from app.team.routines import BUSY
 
 log = logging.getLogger("kormi.hunt")
 FIRST_KINDS = ["dentist", "clinic", "restaurant", "beauty salon", "gym", "furniture shop", "travel agency", "real estate"]
@@ -75,7 +76,7 @@ def fresh(db, found):
 
 def step(db, send=None):
     """Search one city for one kind of business. Returns the step, or None when there was nothing to do."""
-    from app.engine import lead_from_place
+    from app.team.engine import lead_from_place
 
     hunt = get(db)
     if not hunt.active or (hunt.next_at and hunt.next_at > now()):

@@ -1,6 +1,6 @@
 import pytest
 
-from app.exam import examine
+from app.team.exam import examine
 from tests.departments.common import Case, check_agent, office, run_goal, staff
 from tests.test_engine import GOOD, REPORT, FakeLLM, plan, work
 

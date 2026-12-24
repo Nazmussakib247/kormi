@@ -1,7 +1,7 @@
 import pytest
 
-from app.agents import AGENTS
-from app.exam import examine
+from app.team.agents import AGENTS
+from app.team.exam import examine
 from tests.departments.common import Case, check_agent, office, run_goal, staff
 from tests.test_engine import GOOD, REPORT, FakeLLM, plan, use, work
 

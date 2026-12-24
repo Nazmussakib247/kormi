@@ -17,14 +17,19 @@ from sqlalchemy import func, select
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import calls, config, files_api, hunt, mailer, office_api, places, routines, world
-from app.agents import AGENTS, DEPARTMENTS
+from app import config
+from app.ai.demo import DemoLLM
+from app.ai.llm import LLM, Brain
+from app.api import files_api, office_api
+from app.connect import mailer
+from app.connect.telegram import Bot
 from app.db import Call, Candidate, Email, ExamResult, Job, Lead, Memory, Note, Place, PullRequest, Run, Task, Ticket, ToolUse, get_company, make_session_factory, now
-from app.demo import DemoLLM
-from app.engine import lead_from_place, owner_decision
 from app.guests import ALLOWED, Guests, Office
-from app.llm import LLM, Brain
-from app.telegram import Bot
+from app.leads import hunt, places, world
+from app.office import calls
+from app.team import routines
+from app.team.agents import AGENTS, DEPARTMENTS
+from app.team.engine import lead_from_place, owner_decision
 
 logging.basicConfig(level=logging.INFO)
 # httpx writes every address it calls to the log, and a Telegram address contains the bot token.

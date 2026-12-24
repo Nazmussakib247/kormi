@@ -1,6 +1,6 @@
 import pytest
 
-from app.tables import wrong_total
+from app.team.tables import wrong_total
 
 
 def table(*rows, header="Item | Cost"):

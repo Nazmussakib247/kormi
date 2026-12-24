@@ -1,6 +1,6 @@
 import pytest
 
-from app.agents import AGENTS
+from app.team.agents import AGENTS
 from tests.departments.common import Case, check_agent, office, run_goal, staff, type_step
 from tests.test_engine import GOOD, REPORT, plan, use, work
 

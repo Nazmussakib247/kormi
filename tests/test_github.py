@@ -6,12 +6,13 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from app import config, github
+from app import config
+from app.ai.demo import DemoLLM
+from app.connect import github
+from app.connect.github import Edit, FileChange, GitHubError, Pull
 from app.db import Company, PullRequest, make_session_factory
-from app.demo import DemoLLM
-from app.engine import Action, owner_decision
-from app.github import Edit, FileChange, GitHubError, Pull
 from app.main import create_app
+from app.team.engine import Action, owner_decision
 from tests.test_engine import GOOD, REPORT, load, plan, start, use, work
 
 TOKEN = "github_pat_only_for_the_test"

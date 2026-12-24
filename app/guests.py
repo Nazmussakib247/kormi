@@ -10,12 +10,13 @@ import time
 from datetime import date, timedelta
 from pathlib import Path
 
-from app import config, routines
-from app import documents, hiring
-from app.books import InvoiceIn, Line, new_invoice, receive
+from app import config
+from app.ai.demo import DemoLLM
 from app.db import Company, Job, Lead, MoneyEntry, Place, Project, Run, Staff, Thing, Ticket, make_session_factory
-from app.demo import DemoLLM
-from app.engine import Engine, Worker
+from app.office import documents, hiring
+from app.office.books import InvoiceIn, Line, new_invoice, receive
+from app.team import routines
+from app.team.engine import Engine, Worker
 
 log = logging.getLogger("kormi.guests")
 
