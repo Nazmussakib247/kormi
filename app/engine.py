@@ -17,6 +17,7 @@ from app.llm import LLMError
 from app.picture import Picture
 from app.places import whatsapp_number
 from app.tables import wrong_total
+from app.world import countries
 from app.tools import PART_SIZE, Context, about, label, levels, tools_for, use
 
 log = logging.getLogger("kormi.engine")
@@ -280,7 +281,7 @@ class Engine:
             f"Split this goal into 1 to {config.MAX_TASKS} tasks. Use only the agents the goal needs. "
             "Tasks are numbered from 1 in the order you write them, and depends_on may only name earlier numbers. "
             "Sales can only write to leads that are in the list and accepted by the owner. "
-            "lead_generator can find new businesses on the map. The owner accepts those later, so do not plan messages to them in the same goal."
+            "lead_generator can find new businesses on the map in any city of the world. The owner accepts those later, so do not plan messages to them in the same goal."
         )
 
         def check(plan):
@@ -602,7 +603,7 @@ class Engine:
     def lead_records(self, db, actions):
         ids = {a["lead_id"] for a in actions if a["lead_id"] is not None}
         return json.dumps([
-            {"id": l.id, "company": l.company, "person": l.person, "notes": l.notes[:600], "status": l.status,
+            {"id": l.id, "company": l.company, "person": l.person, "notes": l.notes[:600], "country": countries().get(l.country, ""), "status": l.status,
              "score": l.score, "can_email": not why_not_email(l)}
             for l in db.scalars(select(Lead).where(Lead.id.in_(ids)).order_by(Lead.id))
         ], ensure_ascii=False)
@@ -619,12 +620,12 @@ def python_files(work):
                 yield f.content or "\n".join(e.replace for e in f.edits)
 
 
-def lead_from_place(place, status, score=None, reason=""):
+def lead_from_place(place, status, score=None, reason="", city=""):
     """The facts come from the map. An agent only adds its score and reason."""
     website = f"Website on the map: {place.website}" if place.website else "No website on the map."
     return Lead(
-        company=place.name, email=place.email, phone=place.phone, website=place.website, address=place.address,
-        place_id=place.id, notes=f"{place.kind.capitalize()} found on OpenStreetMap. {website}",
+        company=place.name, email=place.email, phone=place.phone, website=place.website, address=place.address or city, country=place.country,
+        place_id=place.id, notes=f"{place.kind.capitalize()} found on OpenStreetMap{f' in {city}' if city else ''}. {website}",
         source="map", status=status, score=score, reason=reason,
     )
 
@@ -644,7 +645,7 @@ def why_not_email(lead):
 
 
 def why_not_message(lead):
-    return why_not_contact(lead) if whatsapp_number(lead.phone) else "no mobile number"
+    return why_not_contact(lead) if whatsapp_number(lead.phone, lead.country) else "no mobile number"
 
 
 def owner_decision(db, engine, task, decision, feedback=""):

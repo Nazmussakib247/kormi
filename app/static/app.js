@@ -495,8 +495,9 @@ function input(name, label, props = {}) {
 }
 
 async function showLeads() {
-  const leads = await api("GET", "/leads");
+  const [leads, hunt] = await Promise.all([api("GET", "/leads"), state.overview.guest ? null : api("GET", "/hunt")]);
   if (state.page !== "leads") return;
+  const names = hunt?.all_countries || {};
   const found = leads.filter((l) => l.status === "found");
   const list = leads.filter((l) => l.status !== "found");
   page.replaceChildren(h("div", { className: "content" },
@@ -505,16 +506,17 @@ async function showLeads() {
         !state.overview.guest && h("button", { onclick: importDialog }, "Import a list"), h("button", { onclick: addDialog }, "Add lead"),
         !state.overview.guest && h("button", { className: "main", onclick: () => mapDialog().catch((e) => toast(e.message)) }, "Find on the map"))),
     h("p", { className: "intro" }, "People who may become customers. They come from the map, from your public ", h("a", { href: "/contact", target: "_blank" }, "contact form"), " or from what you add here."),
-    found.length > 0 && h("section", { className: "block" }, h("h2", {}, "Found by your team"),
-      h("p", { className: "intro" }, "Nobody writes to these until you accept them."), h("div", { className: "leads" }, found.map(leadCard))),
-    list.length === 0 ? h("p", {}, "No leads yet. Search the map to find the first ones.") : h("div", { className: "leads" }, list.map(leadCard)),
+    hunt && huntView(hunt),
+    found.length > 0 && foundView(found, names),
+    list.length > 0 && found.length > 0 && h("h2", { className: "lift-title" }, "Your leads"),
+    list.length === 0 ? found.length === 0 && h("p", {}, "No leads yet. Search the map to find the first ones.") : h("div", { className: "leads" }, list.map((l) => leadCard(l, names))),
     leads.some((l) => l.place_id) && h("p", { className: "hint credit" }, "Map data © ", h("a", { href: "https://www.openstreetmap.org/copyright", target: "_blank", rel: "noopener" }, "OpenStreetMap contributors"))));
 }
 
 async function mapDialog() {
   const { kinds } = await api("GET", "/map");
   const kind = h("select", { id: "kind" }, kinds.map((k) => h("option", { value: k }, k[0].toUpperCase() + k.slice(1))));
-  const place = h("input", { id: "place", required: true, minLength: 2, placeholder: "Khulna" });
+  const place = h("input", { id: "place", required: true, minLength: 2, placeholder: "Khulna, or Leeds, United Kingdom" });
   const results = h("div", { className: "results", role: "status" });
   openDialog("Find on the map", true, h("div", { className: "scroll padded" },
     h("form", {
@@ -532,7 +534,7 @@ async function mapDialog() {
     },
     h("div", { className: "two" },
       h("div", { className: "field" }, h("label", { htmlFor: "kind" }, "Kind of business"), kind),
-      h("div", { className: "field" }, h("label", { htmlFor: "place" }, "Town or area"), place)),
+      h("div", { className: "field" }, h("label", { htmlFor: "place" }, "City, anywhere in the world"), place)),
     h("button", { className: "main" }, "Search")), results));
 }
 
@@ -565,12 +567,12 @@ function showResults(box, places) {
   box.replaceChildren(form);
 }
 
-function leadCard(lead) {
+function leadCard(lead, countryNames = {}) {
   const change = (work) => (e) => act(e.target, async () => { await work(); await showLeads(); });
   return h("article", { className: "lead" },
     h("div", { className: "row spread" }, h("h3", {}, lead.company || lead.person),
       lead.score !== null && h("span", { className: `score ${lead.score >= 60 ? "good" : ""}`, title: "Fit score out of 100" }, lead.score)),
-    h("p", { className: "hint" }, [lead.company && lead.person, lead.phone, lead.email, lead.address].filter(Boolean).join(", ")),
+    h("p", { className: "hint" }, [lead.company && lead.person, lead.phone, lead.email, lead.address, !lead.address.includes(countryNames[lead.country]) && countryNames[lead.country]].filter(Boolean).join(", ")),
     h("div", { className: "grow" }, h("p", {}, lead.notes), lead.reason && h("p", { className: "hint" }, lead.reason)),
     h("p", { className: "state" }, lead.do_not_contact ? "Do not contact" : { found: "Waiting for you", new: "New", good: "Good fit", weak: "Weak fit", contacted: "Contacted" }[lead.status]),
     h("div", { className: "row" },

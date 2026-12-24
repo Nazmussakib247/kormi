@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, EmailStr, Field, ValidationError
 from sqlalchemy import func, select
 
-from app import books, calls, config, github, providers, routines, settings, telegram
+from app import books, calls, config, github, hunt, places, providers, routines, settings, telegram, world
 from app.db import AIProvider, Call, Email, Invoice, MoneyEntry, Post, PullRequest, Routine, Run, Ticket, get_company, now
 from app.engine import Review
 from app.keys import lock, unlock
@@ -66,6 +66,17 @@ class RepoIn(BaseModel):
     repo: str = Field(min_length=3, max_length=200)
 
 
+class HuntIn(BaseModel):
+    active: bool
+    countries: list[str] = Field(max_length=260)
+    kinds: list[str] = Field(min_length=1, max_length=40)
+    per_day: int = Field(ge=1, le=100)
+
+
+class ServerIn(BaseModel):
+    url: str = Field(pattern=r"^https://\S+$", max_length=400)
+
+
 class SwitchIn(BaseModel):
     on: bool
 
@@ -84,7 +95,7 @@ class RoutineIn(BaseModel):
     active: bool = True
 
 
-def build(database, office):
+def build(database, office, hunter):
     api = APIRouter()
 
     def find(db, model, item_id):
@@ -288,6 +299,31 @@ def build(database, office):
     @api.delete("/phone/key", status_code=204)
     def drop_calls_key(db=Depends(database)):
         settings.drop(db, "calls_key")
+        db.commit()
+
+    @api.get("/hunt")
+    def show_hunt(db=Depends(database)):
+        return hunt.state(db)
+
+    @api.put("/hunt")
+    def change_hunt(data: HuntIn, db=Depends(database)):
+        if not set(data.countries) <= set(world.countries()) or not set(data.kinds) <= set(places.KINDS):
+            raise HTTPException(422, "Choose countries and kinds from the list.")
+        hunt.change(db, data.active, list(dict.fromkeys(data.countries)), list(dict.fromkeys(data.kinds)), data.per_day)
+        hunter.wake.set()
+        return hunt.state(db)
+
+    @api.put("/map-server")
+    def save_map_server(data: ServerIn, db=Depends(database)):
+        settings.put(db, "map_server", data.url)
+        hunt.get(db).next_at = None
+        db.commit()
+        hunter.wake.set()
+        return {"ok": True}
+
+    @api.delete("/map-server", status_code=204)
+    def delete_map_server(db=Depends(database)):
+        settings.drop(db, "map_server")
         db.commit()
 
     @api.get("/pulls")

@@ -86,7 +86,7 @@ def office():
             new_invoice(db, InvoiceIn(customer="Khulna Dental", lines=[Line(name="Website", quantity=1, price=25000)]))
             documents.add_text(db, "Leave policy", "Everyone gets 14 days of paid leave a year.")
             db.add(MapFile(id=1, name="sample", places=1))
-            db.add(Place(id="node/1", kind="dentist", name="Rupsha Dental", phone="01900000000", lat=22.82, lon=89.55))
+            db.add(Place(id="node/1", kind="dentist", name="Rupsha Dental", phone="01900000000", lat=22.82, lon=89.55, from_file=True))
             db.add(Job(id=1, title="Developer", must=["Knows Python"], nice=[]))
             db.flush()
             hiring.add(db, db.get(Job, 1), "Rina Das\nPhone: 01700000009\nBuilt two shops with Python in 2024")

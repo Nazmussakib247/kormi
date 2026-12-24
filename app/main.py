@@ -15,7 +15,7 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import calls, config, files_api, mailer, office_api, places, routines
+from app import calls, config, files_api, hunt, mailer, office_api, places, routines
 from app.agents import AGENTS, DEPARTMENTS
 from app.db import Call, Candidate, Email, ExamResult, Job, Lead, Memory, Note, Place, PullRequest, Run, Task, Ticket, ToolUse, get_company, make_session_factory, now
 from app.demo import DemoLLM
@@ -83,6 +83,11 @@ class MapAddIn(BaseModel):
     place_ids: list[str] = Field(min_length=1, max_length=60)
 
 
+class FoundIn(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=500)
+    accept: bool
+
+
 class ImportIn(BaseModel):
     text: str = Field(max_length=200_000)
 
@@ -113,6 +118,7 @@ def create_app(sessions=None, llm=None, start_worker=True):
         llm = Brain(LLM(sessions=sessions), DemoLLM())
     own = Office(sessions, llm)
     bot = Bot(sessions, own.engine, own.worker.wake.set)
+    hunter = hunt.Hunter(sessions, llm)
     guests = Guests(start_workers=start_worker, delay=getattr(llm, "guest_delay", 2.0))
 
     @asynccontextmanager
@@ -120,9 +126,11 @@ def create_app(sessions=None, llm=None, start_worker=True):
         if start_worker:
             own.worker.start()
             bot.start()
+            hunter.start()
         yield
         own.worker.stop()
         bot.stop()
+        hunter.stop()
         guests.close_all()
 
     app = FastAPI(title=config.APP_NAME, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -276,8 +284,27 @@ def create_app(sessions=None, llm=None, start_worker=True):
 
     @app.delete("/api/leads/{lead_id}", dependencies=signed_in, status_code=204)
     def delete_lead(lead_id: int, db=Depends(database)):
-        db.delete(get_or_404(db, Lead, lead_id))
+        forget_lead(db, get_or_404(db, Lead, lead_id))
         db.commit()
+
+    def forget_lead(db, lead):
+        # Remembered on the map, so the automatic search does not bring it back.
+        place = db.get(Place, lead.place_id) if lead.place_id else None
+        if place:
+            place.dismissed = True
+        db.delete(lead)
+
+    @app.post("/api/leads/found", dependencies=signed_in)
+    def decide_found(data: FoundIn, db=Depends(database)):
+        """Accept or delete many found leads at once."""
+        leads = db.scalars(select(Lead).where(Lead.status == "found", Lead.id.in_(data.ids))).all()
+        for lead in leads:
+            if data.accept:
+                lead.status = "new" if lead.score is None else "good" if lead.score >= 60 else "weak"
+            else:
+                forget_lead(db, lead)
+        db.commit()
+        return {"changed": len(leads)}
 
     @app.get("/api/memories", dependencies=signed_in)
     def list_memories(db=Depends(database), place=Depends(office)):
@@ -427,7 +454,7 @@ def create_app(sessions=None, llm=None, start_worker=True):
             ],
             "leads": {
                 l.id: {"company": l.company, "person": l.person, "email": l.email, "phone": l.phone, "status": l.status,
-                       "whatsapp": places.whatsapp_number(l.phone), "do_not_contact": l.do_not_contact}
+                       "whatsapp": places.whatsapp_number(l.phone, l.country), "do_not_contact": l.do_not_contact}
                 for l in leads
             },
             "tickets": {t.id: {"person": t.person, "message": t.message[:600]} for t in db.scalars(select(Ticket).where(Ticket.id.in_(
@@ -469,7 +496,7 @@ def create_app(sessions=None, llm=None, start_worker=True):
         place.worker.wake.set()
         return {"ok": True}
 
-    app.include_router(office_api.build(database, office), prefix="/api", dependencies=signed_in)
+    app.include_router(office_api.build(database, office, hunter), prefix="/api", dependencies=signed_in)
     app.include_router(files_api.build(database, office), prefix="/api", dependencies=signed_in)
 
     @app.get("/invoice/{invoice_id}")

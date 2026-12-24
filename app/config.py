@@ -79,6 +79,10 @@ MAP_SERVERS = env(
 ).split()
 # The map servers like to know whom to write to when something goes wrong.
 MAP_CONTACT = env("MAP_CONTACT")
+# How often the automatic search asks a map server. The public ones are shared by everyone, so keep it low.
+MAP_SEARCHES_PER_DAY = int(env("MAP_SEARCHES_PER_DAY", "48"))
+# Phone numbers without a country code are read as numbers of this country.
+HOME_COUNTRY = env("HOME_COUNTRY", "BD").upper()
 
 # A web address that receives finished posts, for example an n8n or Make webhook.
 PUBLISH_WEBHOOK = env("PUBLISH_WEBHOOK")

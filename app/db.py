@@ -57,6 +57,8 @@ class Lead(Base):
     website: Mapped[str] = mapped_column(String(300), default="")
     address: Mapped[str] = mapped_column(String(300), default="")
     place_id: Mapped[str] = mapped_column(String(40), default="")
+    # Two letters, like BD. Empty means the home country.
+    country: Mapped[str] = mapped_column(String(2), default="")
     # The last time we wrote to them, by email or by phone.
     emailed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
@@ -179,6 +181,10 @@ class Place(Base):
     address: Mapped[str] = mapped_column(String(300), default="")
     lat: Mapped[float] = mapped_column(Float)
     lon: Mapped[float] = mapped_column(Float)
+    country: Mapped[str] = mapped_column(String(2), default="")
+    from_file: Mapped[bool] = mapped_column(Boolean, default=False)
+    # The owner deleted this lead, so the search does not bring it back.
+    dismissed: Mapped[bool] = mapped_column(Boolean, default=False)
     found_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
@@ -197,6 +203,34 @@ class MapTown(Base):
     size: Mapped[str] = mapped_column(String(20))
     lat: Mapped[float] = mapped_column(Float)
     lon: Mapped[float] = mapped_column(Float)
+
+
+class Hunt(Base):
+    """The automatic search for leads. There is one row."""
+
+    __tablename__ = "hunts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Country codes. An empty list means the whole world.
+    countries: Mapped[list] = mapped_column(JSON)
+    kinds: Mapped[list] = mapped_column(JSON)
+    per_day: Mapped[int] = mapped_column(Integer, default=20)
+    cursor: Mapped[int] = mapped_column(Integer, default=0)
+    note: Mapped[str] = mapped_column(String(300), default="")
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    next_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    judged_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class HuntStep(Base):
+    __tablename__ = "hunt_steps"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    city: Mapped[str] = mapped_column(String(200))
+    country: Mapped[str] = mapped_column(String(2))
+    kind: Mapped[str] = mapped_column(String(40))
+    found: Mapped[int] = mapped_column(Integer)
+    added: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
 
 
 class MapFile(Base):
@@ -474,7 +508,9 @@ class Email(Base):
 # Columns that were added to tables after the first version.
 ADDED = {
     "leads": {"phone": "VARCHAR(60) NOT NULL DEFAULT ''", "website": "VARCHAR(300) NOT NULL DEFAULT ''",
-              "address": "VARCHAR(300) NOT NULL DEFAULT ''", "place_id": "VARCHAR(40) NOT NULL DEFAULT ''"},
+              "address": "VARCHAR(300) NOT NULL DEFAULT ''", "place_id": "VARCHAR(40) NOT NULL DEFAULT ''",
+              "country": "VARCHAR(2) NOT NULL DEFAULT ''"},
+    "places": {"country": "VARCHAR(2) NOT NULL DEFAULT ''", "dismissed": "BOOLEAN NOT NULL DEFAULT FALSE", "from_file": "BOOLEAN NOT NULL DEFAULT FALSE"},
     "emails": {"ticket_id": "INTEGER"},
     "ai_providers": {"price_in": "FLOAT NOT NULL DEFAULT 0", "price_out": "FLOAT NOT NULL DEFAULT 0"},
     "runs": {"routine": "VARCHAR(80) NOT NULL DEFAULT ''"},
@@ -490,6 +526,8 @@ def add_missing_columns(engine):
             for name, kind in columns.items():
                 if name not in have:
                     connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {kind}"))
+                    if name == "from_file":
+                        connection.execute(text("UPDATE places SET from_file = TRUE WHERE EXISTS (SELECT 1 FROM map_files)"))
 
 
 def make_session_factory(url=None):

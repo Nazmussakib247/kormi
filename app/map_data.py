@@ -55,7 +55,7 @@ def load(path):
             if spot is None:
                 continue
             element.update(lat=spot[0], lon=spot[1])
-        places.append({**read(element, kind), "found_at": now()})
+        places.append({**read(element, kind), "found_at": now(), "from_file": True})
     return places, towns
 
 

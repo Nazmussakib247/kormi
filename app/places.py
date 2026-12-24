@@ -8,9 +8,10 @@ import time
 from datetime import timedelta
 
 import httpx
+import phonenumbers
 from sqlalchemy import select
 
-from app import config
+from app import config, settings, world
 from app.db import MapFile, MapSearch, MapTown, Place, now
 from app.towns import OTHER_NAMES, TOWNS
 
@@ -44,7 +45,6 @@ KINDS = {
     "community hall": ['amenity=events_venue', 'amenity=community_centre'],
 }
 SIZES = ["city", "municipality", "town", "borough", "suburb", "quarter", "neighbourhood", "village", "hamlet"]
-RADIUS = {"city": 8000, "municipality": 6000, "town": 5000, "borough": 4000}
 KEEP_DAYS = 14
 LIMIT = 60
 
@@ -55,10 +55,15 @@ class PlacesError(Exception):
     pass
 
 
-def ask(query):
+def own_server(db):
+    """A map server with the owner's own key. Its address holds the key, so it never goes into a log or a message."""
+    return settings.get(db, "map_server")
+
+
+def ask(query, own=""):
     """Send one query at a time, and try the next server when one is busy."""
     with ask_lock:
-        for server in config.MAP_SERVERS:
+        for server in [*filter(None, [own]), *config.MAP_SERVERS]:
             try:
                 response = httpx.post(
                     server, data={"data": query}, timeout=40,
@@ -70,25 +75,35 @@ def ask(query):
                     raise ValueError(data["remark"])
                 return data["elements"]
             except (httpx.HTTPError, ValueError, KeyError) as e:
-                log.warning("Map server %s failed: %s", server, e)
+                log.warning("Map server %s failed: %s", httpx.URL(server).host, type(e).__name__)
                 time.sleep(1)
-    raise PlacesError("The public map servers are busy right now. Try again later, or load the map file so you do not need them.")
+    raise PlacesError("The public map servers are busy right now. Try again later, add a map server of your own on the Leads page, or load the map file.")
 
 
-def find_centre(db, name):
-    """Where a town is, and how far around it to look."""
-    key = name.lower()
-    town = TOWNS.get(OTHER_NAMES.get(key, key))
-    if town:
-        return town, RADIUS["city"]
-    order = {size: i for i, size in enumerate(SIZES)}
-    found = db.scalars(select(MapTown).where(MapTown.name == key)).all()
-    if found:
-        best = min(found, key=lambda t: order.get(t.size, len(SIZES)))
-        return (best.lat, best.lon), RADIUS.get(best.size, 2500)
-    if db.get(MapFile, 1):
-        raise PlacesError(f"The map has no place called {name!r}. Try the name of the nearest town.")
-    raise PlacesError(f"I do not know where {name!r} is. Use a district name such as Khulna, or load the map file to search smaller places.")
+def find_city(db, text):
+    """Turn "Khulna", "Paris, France" or a small town from the map file into a city, and say how far around it to look."""
+    parts = [p.strip() for p in text.split(",") if p.strip()]
+    country = world.country_code(parts[-1]) if len(parts) > 1 else None
+    if country:
+        parts.pop()
+    for name in parts:
+        key = name.lower()
+        home = TOWNS.get(OTHER_NAMES.get(key, key))
+        if home and country in (None, "BD"):
+            return world.City(name, "BD", *home, 1_000_000)
+        order = {size: i for i, size in enumerate(SIZES)}
+        near = [] if country else db.scalars(select(MapTown).where(MapTown.name == key)).all()
+        if near:
+            best = min(near, key=lambda t: order.get(t.size, len(SIZES)))
+            return world.City(name, "", best.lat, best.lon, {"city": 1_000_000, "municipality": 100_000, "town": 50_000, "borough": 30_000}.get(best.size, 0))
+        city = world.find(name, country)
+        if city:
+            return city
+    raise PlacesError(f"I do not know where {text!r} is. Write a city with its country, such as Leeds, United Kingdom, or the nearest bigger city.")
+
+
+def radius_of(city):
+    return next(metres for people, metres in ((300_000, 8000), (100_000, 6000), (40_000, 5000), (20_000, 4000), (0, 2500)) if city.people >= people)
 
 
 def distance(lat1, lon1, lat2, lon2):
@@ -115,20 +130,37 @@ def read(element, kind):
     }
 
 
-def search(db, kind, place, send=ask):
-    """Return the businesses of one kind in and around a town."""
+def search(db, kind, place, send=None):
+    """Return the businesses of one kind in and around a city."""
     kind, place = kind.strip().lower(), " ".join(place.split())
     if kind not in KINDS:
         raise PlacesError(f"Unknown kind {kind!r}. Use one of: {', '.join(KINDS)}")
     if not place:
-        raise PlacesError("Name a town or area.")
-    centre, radius = find_centre(db, place)
-    if db.get(MapFile, 1):
-        places = search_file(db, kind, centre, radius)
+        raise PlacesError("Name a city or area.")
+    return search_around(db, kind, find_city(db, place), send)
+
+
+def search_around(db, kind, city, send=None, reachable=False):
+    """With reachable, the map server only sends businesses that have a phone or email and show no website."""
+    centre, radius = (city.lat, city.lon), radius_of(city)
+    if covered(db, centre):
+        found = [p for p in search_file(db, kind, centre, radius) if not reachable or ((p.phone or p.email) and not p.website)]
     else:
-        places = search_servers(db, kind, centre, radius, send)
+        found = search_servers(db, kind, centre, radius, send or (lambda query: ask(query, own_server(db))), reachable)
+    for p in found:
+        p.country = p.country or city.country
+    db.commit()
     # Shops we can reach and that show no website come first.
-    return sorted(places, key=lambda p: (bool(p.website), not (p.phone or p.email), p.name))[:LIMIT]
+    return sorted(found, key=lambda p: (bool(p.website), not (p.phone or p.email), p.name))[:LIMIT]
+
+
+def covered(db, centre):
+    """Whether the loaded map file has this part of the world."""
+    if not db.get(MapFile, 1):
+        return False
+    lat, lon = centre
+    near = select(Place.id).where(Place.from_file, Place.lat.between(lat - 0.5, lat + 0.5), Place.lon.between(lon - 0.5, lon + 0.5)).limit(1)
+    return db.scalar(near) is not None
 
 
 def search_file(db, kind, centre, radius):
@@ -139,15 +171,19 @@ def search_file(db, kind, centre, radius):
     return [p for p in db.scalars(near) if distance(lat, lon, p.lat, p.lon) <= radius]
 
 
-def search_servers(db, kind, centre, radius, send):
+CONTACT = '[~"^(contact:)?(phone|mobile|whatsapp|email)$"~"."][!"website"][!"contact:website"][!"url"]'
+
+
+def search_servers(db, kind, centre, radius, send, reachable=False):
     """Ask the public map servers. Answers are kept for two weeks."""
     lat, lon = centre
-    key = f"{kind}|{lat},{lon}|{radius}"
+    key = f"{kind}|{lat},{lon}|{radius}" + ("|reachable" if reachable else "")
     kept = db.scalar(select(MapSearch).where(MapSearch.key == key))
     if kept and now() - kept.created_at < timedelta(days=KEEP_DAYS):
         ids = kept.place_ids
     else:
-        lines = "".join('nwr["{}"="{}"][name](around:{},{},{});'.format(*tag.split("="), radius, lat, lon) for tag in KINDS[kind])
+        only = CONTACT if reachable else ""
+        lines = "".join('nwr["{}"="{}"][name]{}(around:{},{},{});'.format(*tag.split("="), only, radius, lat, lon) for tag in KINDS[kind])
         ids = []
         for element in send(f"[out:json][timeout:25];({lines});out center tags {LIMIT};"):
             values = read(element, kind)
@@ -162,8 +198,28 @@ def search_servers(db, kind, centre, radius, send):
     return db.scalars(select(Place).where(Place.id.in_(ids))).all() if ids else []
 
 
-def whatsapp_number(phone):
-    """Turn a Bangladeshi mobile number into the form WhatsApp links need. Landlines give an empty string."""
-    digits = re.sub(r"\D", "", "".join(str(int(c)) if c.isdecimal() else c for c in phone))
-    digits = re.sub(r"^(00)?(880)?0?", "", digits)
-    return f"880{digits}" if re.fullmatch(r"1[3-9]\d{8}", digits) else ""
+def read_number(phone, country=""):
+    text = "".join(str(int(c)) if c.isdecimal() else c for c in phone)
+    digits = re.sub(r"\D", "", text)
+    # Many people leave out the plus: 8801700000000.
+    for attempt in (text, f"+{digits}"):
+        try:
+            number = phonenumbers.parse(attempt, country or config.HOME_COUNTRY)
+        except phonenumbers.NumberParseException:
+            continue
+        if phonenumbers.is_valid_number(number):
+            return number
+    return None
+
+
+def same_phone(phone, country=""):
+    """One way to write a number, so the same shop is not added twice."""
+    number = read_number(phone, country) if phone else None
+    return phonenumbers.format_number(number, phonenumbers.PhoneNumberFormat.E164) if number else re.sub(r"\D", "", phone)
+
+
+def whatsapp_number(phone, country=""):
+    """The form WhatsApp links need, for a mobile number of any country. Landlines give an empty string."""
+    number = read_number(phone, country) if phone else None
+    kinds = (phonenumbers.PhoneNumberType.MOBILE, phonenumbers.PhoneNumberType.FIXED_LINE_OR_MOBILE)
+    return f"{number.country_code}{phonenumbers.national_significant_number(number)}" if number and phonenumbers.number_type(number) in kinds else ""

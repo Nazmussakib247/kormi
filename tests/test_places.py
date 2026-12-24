@@ -58,8 +58,8 @@ def test_unknown_kind_and_unknown_town_are_explained(sessions):
     with sessions() as db:
         with pytest.raises(places.PlacesError, match="Unknown kind"):
             places.search(db, "spaceport", "Khulna", Map())
-        with pytest.raises(places.PlacesError, match="district name"):
-            places.search(db, "dentist", "Nowhere", Map())
+        with pytest.raises(places.PlacesError, match="city with its country"):
+            places.search(db, "dentist", "Nowhereville", Map())
 
 
 def test_all_64_districts_are_known():
@@ -103,7 +103,7 @@ def test_map_file_makes_search_work_without_any_server(sessions, tmp_path):
 
 @pytest.mark.parametrize("phone, expected", [
     ("+880 1700-000000", "8801700000000"), ("01700000000", "8801700000000"), ("008801700000000", "8801700000000"),
-    ("০১৭০০০০০০০০", "8801700000000"), ("041-000000", ""), ("", ""), ("01200000000", ""),
+    ("০১৭০০০০০০০০", "8801700000000"), ("041-000000", ""), ("", ""), ("01200000000", ""), ("+44 7400 123456", "447400123456"), ("+49 30 23125000", ""), ("8801700000000", "8801700000000"),
 ])
 def test_whatsapp_number(phone, expected):
     assert places.whatsapp_number(phone) == expected

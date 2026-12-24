@@ -341,3 +341,22 @@ summary { cursor: pointer; font-weight: 620; padding: 8px 0; overflow-wrap: anyw
 h1 + .tabs { margin-top: 14px; }
 .row + .month { margin-top: 14px; }
 .document > .hint { white-space: pre-wrap; }
+
+.hunt { background: #fff; border-radius: 14px; padding: 20px 22px; margin-bottom: 34px; }
+.hunt > * + * { margin-top: 10px; }
+.hunt h2 { margin: 0; }
+.content section.hunt > .row h2 { margin: 0; }
+.hunt .note { font-weight: 600; }
+.hunt ul { margin: 0; padding-left: 20px; }
+.lift-title { margin-bottom: 14px; }
+.row.lift { margin-top: 0; }
+.more { margin-top: 16px; }
+fieldset { border: 0; margin: 0 0 18px; padding: 0; }
+legend { font-weight: 620; padding: 0; margin-bottom: 6px; }
+.choice { display: flex; align-items: center; gap: 10px; min-height: 40px; margin: 0; font-weight: 450; cursor: pointer; }
+.choice input { width: 22px; height: 22px; flex-shrink: 0; accent-color: var(--go); }
+.ticks { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 0 12px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.chips button { min-height: 38px; padding: 4px 14px; font-weight: 500; }
+.padded > details { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 8px; }
+.padded > details form { margin-top: 12px; }

@@ -7,7 +7,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import or_, select
 
-from app import books, documents, github, hiring, places, sandbox
+from app import books, documents, github, hiring, places, sandbox, world
 from app.agents import AGENTS
 from app.db import Candidate, Lead, Memory, Run, Task, now
 
@@ -213,7 +213,7 @@ def list_leads(ctx, data):
     return json.dumps({
         "leads": [
             {"id": l.id, "company": l.company, "person": l.person, "has_email": bool(l.email), "notes": l.notes[:300], "notes_cut": len(l.notes) > 300,
-             "status": l.status, "score": l.score, "website": l.website, "address": l.address,
+             "status": l.status, "score": l.score, "website": l.website, "address": l.address, "country": world.countries().get(l.country, ""),
              "days_since_contact": (now() - l.emailed_at).days if l.emailed_at else None,
              "can_email": not why_not_email(l), "can_message": not why_not_message(l)}
             for l in rows[:15]
@@ -226,7 +226,7 @@ def read_lead(ctx, data):
     lead = ctx.db.get(Lead, data.id)
     if lead is None:
         raise ToolError(f"there is no lead with id {data.id}")
-    fields = ("id", "company", "person", "phone", "website", "address", "source", "status", "score", "reason", "notes")
+    fields = ("id", "company", "person", "phone", "website", "address", "country", "source", "status", "score", "reason", "notes")
     return json.dumps({f: getattr(lead, f) for f in fields}, ensure_ascii=False)
 
 
@@ -328,7 +328,7 @@ TOOLS = {t.name: t for t in [
     Tool(list_leads, ListLeadsIn, 'Lists leads, 15 to a page. Arguments: {"query": "clinic", "page": 1}. Leave query empty for all'),
     Tool(read_lead, ReadLeadIn, 'Reads everything about one lead, with the whole message. Arguments: {"id": 3}. Use it when notes_cut is true'),
     Tool(find_businesses, FindBusinessesIn,
-         'Finds real businesses on OpenStreetMap. Arguments: {"kind": "dentist", "place": "Khulna", "page": 1}. '
+         'Finds real businesses on OpenStreetMap. Arguments: {"kind": "dentist", "place": "Leeds, United Kingdom", "page": 1}. Any city in the world, with its country. '
          f'Kinds: {", ".join(places.KINDS)}'),
     Tool(book_summary, BookSummaryIn,
          'Adds up one month: money in and out, spending by category, missing receipts, unpaid invoices, salaries, renewals and low stock. '

@@ -21,7 +21,7 @@ Emails wait for the owner by default. The Company page has a switch that lets th
 | calculator | Works out sums exactly, without running code | Everyone. Agents who work with money or capacity must use it for figures, and so must whoever reviews them |
 | search_memory | Finds lessons and approved work from earlier goals | Everyone |
 | read_task | Reads an approved result from the same goal | Everyone |
-| find_businesses | Finds real businesses on OpenStreetMap by kind and town | Lead generation and the territory manager |
+| find_businesses | Finds real businesses on OpenStreetMap by kind and city, anywhere in the world | Lead generation and the territory manager |
 | search_documents | Finds passages in the company's documents | Everyone, but management documents only open to management, HR, finance, audit and legal |
 | list_leads | Searches the lead list | Sales, marketing, customer service and the CMO |
 | book_summary | Adds up a month: income, spending, missing receipts, unpaid invoices, renewals, low stock | Finance, audit, the CFO, procurement, compliance and the data analyst |
@@ -125,15 +125,23 @@ A voice agent on a real phone number can use the same knowledge. Make a key on t
 
 ## Find real leads
 
-On the Leads page, press "Find on the map", pick a kind of business and a district. The lead generation agent uses the same search. What an agent finds waits on the Leads page until you accept it. The name, phone number and website always come from the map and never from the model.
+The Leads page has an automatic search. Choose the whole world or some countries, the kinds of business and how many new leads you want in a day. It then goes from city to city by itself and collects businesses that have a phone number or email and show no website on the map. It knows 34,000 cities in 244 countries and needs no AI service. With one, the lead generation agent scores the new leads once a day.
 
-The free public map servers are often busy. To search without them, load the map of Bangladesh once:
+It searches once every 30 minutes, because the map servers are shared by everyone. It stops for the day when it has enough leads, and when 200 wait for you. A lead you delete does not come back.
+
+To search one place yourself, press "Find on the map", pick a kind of business and write a city, such as Khulna or "Leeds, United Kingdom". The lead generation agent uses the same search.
+
+Before you write to a business in another country, check its rules. Many countries limit sales emails and messages to people who did not ask for them, and some want permission first.
+
+ What an agent finds waits on the Leads page until you accept it. The name, phone number and website always come from the map and never from the model.
+
+The free public map servers are often busy. The automatic search then tries the same city again after 10 minutes. For a steadier search, paste the address of an Overpass server with your own key under "Use your own map server". For Bangladesh you can also load the map once and need no server:
 
 1. Download `bangladesh-latest.osm.pbf` from https://download.geofabrik.de/asia/bangladesh.html
 2. Run `pip install -r requirements-map.txt`
 3. Run `python -m app.map_data bangladesh-latest.osm.pbf`
 
-After that, smaller towns work too. Map data is from OpenStreetMap contributors, under the ODbL licence.
+After that, smaller towns work too. Map data is from OpenStreetMap contributors, under the ODbL licence. The list of cities is from GeoNames, under CC BY 4.0.
 
 ## Test all 54 agents
 
