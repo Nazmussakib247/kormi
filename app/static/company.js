@@ -201,7 +201,7 @@ function phoneBox(c) {
   const make = (e) => act(e.target, async () => {
     const { key } = await api("POST", "/phone/key");
     made.replaceChildren(h("p", { className: "hint" }, "Copy it now. It is not shown again."), h("p", { className: "code long" }, key),
-      h("p", { className: "hint" }, "The README shows how a voice agent uses it."));
+      h("p", { className: "hint" }, "The file docs/guide.md shows how a voice agent uses it."));
   });
   return box("Phone", h("p", {}, "People can talk to your call center agent on a web page. Every call becomes a ticket."),
     h("div", { className: "switch" }, line, h("label", { htmlFor: "line" }, "Open the line to everyone")),

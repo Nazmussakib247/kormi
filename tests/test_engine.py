@@ -92,10 +92,10 @@ def test_nobody_reviews_their_own_work():
         assert agent.reviewer != agent.key
 
 
-def test_readme_lists_the_real_team():
-    readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
+def test_guide_lists_the_real_team():
+    guide = (Path(__file__).parent.parent / "docs" / "guide.md").read_text(encoding="utf-8")
     for d in DEPARTMENTS:
-        assert f"| {d.name} | {', '.join(a.name for a in d.agents)} | {', '.join(d.people)} |".replace("|  |", "| |") in readme
+        assert f"| {d.name} | {', '.join(a.name for a in d.agents)} | {', '.join(d.people)} |".replace("|  |", "| |") in guide
 
 
 def use(tool, **arguments):

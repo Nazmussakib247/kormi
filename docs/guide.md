@@ -1,8 +1,6 @@
-# Kormi
+# Kormi guide
 
-An IT company with 14 departments of AI agents that check each other's work.
-
-You give the company a goal. The CEO agent splits it into tasks. Each task goes to one agent, and a different agent reviews the result. Work that is not good enough goes back with feedback until the reviewer approves it.
+How every part works. For a short introduction and the setup see the [README](../README.md).
 
 ## How a task moves
 
@@ -27,7 +25,7 @@ Emails wait for the owner by default. The Company page has a switch that lets th
 | book_summary | Adds up a month: income, spending, missing receipts, unpaid invoices, renewals, low stock | Finance, audit, the CFO, procurement, compliance and the data analyst |
 | read_records | Reads the company's records | Each agent only its own tables. Pay is only open to HR managers, finance and audit |
 | run_code | Runs Python in a sandbox without files, network or other programs | Software engineer, QA and the data analyst |
-| read_lead | Reads one lead with the whole message | The same people |
+| read_lead | Reads one lead with the whole message | The agents with list_leads |
 | list_code, read_code | Read the connected GitHub repository | Software engineer, QA, IT manager, system admin, security and the CTO |
 | list_candidates, read_cv | Read CVs without personal details | Recruiter and HR manager |
 | remember | Saves a short lesson | The agent doing the work |
@@ -61,21 +59,7 @@ The last column lists jobs that need a person. No agent pretends to do them. An 
 | Legal and compliance | Legal advisor, Company secretary, Compliance officer | |
 | Maintenance and security | Maintenance engineer | Electrician, Security guard, Cleaner |
 
-A manager normally reviews the staff. Money goes to audit and outgoing sales emails go to compliance. Click a room in the office to see who works there and who checks them. To change the team, edit `app/agents.py`.
-
-## Run it
-
-```
-python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements-dev.txt
-cp .env.example .env             # Windows: copy .env.example .env
-python run.py
-```
-
-Set `OWNER_PASSWORD` in `.env` first, then open http://localhost:8000. Without an AI service the app runs in demo mode, where every answer is canned.
-
-Run the tests with `python -m pytest`. `tests/departments` has one file for each of the 14 departments and takes every agent through its whole job. These tests use prepared answers, so they check the app and not the AI model.
+A manager normally reviews the staff. Money goes to audit and outgoing sales emails go to compliance. Click a room in the office to see who works there and who checks them. To change the team, edit `app/team/agents.py`.
 
 ## AI services
 
@@ -139,11 +123,11 @@ To search one place yourself, press "Find on the map", pick a kind of business a
 
 The map on the Leads page shows where everything is. A country lights up when it has leads, and every lead is a lamp: yellow waits for you, green is accepted. Click a country to add it to the search. Click a lamp to read, accept or delete the lead. Write a city, press "Go" and then "Search this area" to see its businesses as rings, click the ones you want and add them.
 
-Close to the ground the map loads street pictures from OpenStreetMap, so its server sees which area you look at. Set `MAP_TILES` to another address, or leave it empty to load none.
+Close to the ground the map loads street pictures from OpenStreetMap, so its server sees which area you look at. Set `MAP_TILES` to another address, or to `none` to load no pictures.
 
 Before you write to a business in another country, check its rules. Many countries limit sales emails and messages to people who did not ask for them, and some want permission first.
 
- What an agent finds waits on the Leads page until you accept it. The name, phone number and website always come from the map and never from the model.
+What an agent finds waits on the Leads page until you accept it. The name, phone number and website always come from the map and never from the model.
 
 The free public map servers are often busy. The automatic search then tries the same city again after 10 minutes. For a steadier search, paste the address of an Overpass server with your own key under "Use your own map server". For Bangladesh you can also load the map once and need no server:
 
@@ -180,7 +164,3 @@ With `DEMO_FOR_VISITORS=true` the sign in page gets a "Try the demo" button. Eac
 - It does not call people or make payments. It does not merge or deploy code. Posts only go out when you press Publish.
 - The sandbox knows plain Python only, so code that needs packages or a database is written but not tried. The agents write these things and a person uses them.
 - Agents can be wrong. Two models reviewing each other catch many mistakes, but not all of them.
-
-## Built with
-
-Python, FastAPI, SQLAlchemy, Pydantic Monty and plain JavaScript, with the AI service you choose. The map uses Leaflet and Leaflet.markercluster, see `app/static/map/licenses.txt`. Fonts: Anek by Ek Type (SIL Open Font License).
