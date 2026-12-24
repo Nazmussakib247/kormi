@@ -128,6 +128,9 @@ class Engine:
             db.commit()
             return run.status == "running"
 
+    def tasks(self, db, run_id):
+        return db.scalars(select(Task).where(Task.run_id == run_id).order_by(Task.number)).all()
+
     def ask(self, db, run, role, activity, system, prompt, shape, check=None):
         if run.calls >= config.MAX_CALLS_PER_RUN:
             raise LLMError(f"this run reached its limit of {config.MAX_CALLS_PER_RUN} AI calls")
@@ -259,7 +262,7 @@ class Engine:
         run.status = "running"
 
     def next_task(self, db, run):
-        tasks = db.scalars(select(Task).where(Task.run_id == run.id).order_by(Task.number)).all()
+        tasks = self.tasks(db, run.id)
         status = {t.number: t.status for t in tasks}
 
         for task in tasks:
@@ -639,11 +642,12 @@ def reopen_answered_runs(db):
 class Worker(threading.Thread):
     """Runs in the background and moves every open run forward, one step at a time."""
 
-    def __init__(self, sessions, engine, idle=2.0):
+    def __init__(self, sessions, engine, idle=2.0, sends=True):
         super().__init__(daemon=True, name="kormi-worker")
         self.sessions = sessions
         self.engine = engine
         self.idle = idle
+        self.sends = sends
         self.quit = threading.Event()
         self.wake = threading.Event()
 
@@ -651,7 +655,8 @@ class Worker(threading.Thread):
         while not self.quit.is_set():
             busy = False
             try:
-                send_queued_emails(self.sessions)
+                if self.sends:
+                    send_queued_emails(self.sessions)
                 if not getattr(self.engine.llm, "demo", False):
                     routines.start_due(self.sessions)
                 with self.sessions() as db:

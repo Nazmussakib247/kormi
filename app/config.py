@@ -81,6 +81,11 @@ MAP_CONTACT = env("MAP_CONTACT")
 # A web address that receives finished posts, for example an n8n or Make webhook.
 PUBLISH_WEBHOOK = env("PUBLISH_WEBHOOK")
 
+# When on, the sign in page has a button for visitors. Each visitor gets a separate company with sample data.
+DEMO_FOR_VISITORS = env("DEMO_FOR_VISITORS", "false").lower() == "true"
+MAX_GUESTS = int(env("MAX_GUESTS", "15"))
+GUEST_MINUTES = int(env("GUEST_MINUTES", "45"))
+
 TELEGRAM_URL = env("TELEGRAM_URL", "https://api.telegram.org").rstrip("/")
 
 SMTP_HOST = env("SMTP_HOST")

@@ -1,0 +1,112 @@
+"""A separate little company for every visitor who tries the demo. The owner's data is never opened for them."""
+
+import logging
+import re
+import secrets
+import shutil
+import tempfile
+import threading
+import time
+from datetime import date, timedelta
+from pathlib import Path
+
+from app import config, routines
+from app.books import InvoiceIn, Line, new_invoice, receive
+from app.db import Company, Lead, MoneyEntry, Project, Run, Staff, Thing, Ticket, make_session_factory
+from app.demo import DemoLLM
+from app.engine import Engine, Worker
+
+log = logging.getLogger("kormi.guests")
+
+# What a visitor may use. Anything that is not on this list is closed, also what gets added later.
+ALLOWED = re.compile(r"^/(api/(overview|company|leads(/\d+)?|memories(/\d+)?|runs(/\d+(/stop|/resume)?)?|tasks/\d+/decision|books/summary"
+                     r"|records/\w+(/\d+)?|invoices(/\d+(/payment)?)?|tickets(/\d+)?|picture|posts(/\d+(/publish)?)?|results)|invoice/\d+)$")
+
+
+class Office:
+    """One company: its database, its team and the thread that keeps the work going."""
+
+    def __init__(self, sessions, llm, guest=False):
+        self.sessions, self.llm, self.guest = sessions, llm, guest
+        self.engine = Engine(sessions, llm)
+        self.worker = Worker(sessions, self.engine, sends=not guest)
+        self.used = time.monotonic()
+        with sessions() as db:
+            routines.set_up(db)
+
+
+class Guests:
+    def __init__(self, start_workers=True, delay=2.0):
+        self.start_workers, self.delay = start_workers, delay
+        self.offices, self.lock = {}, threading.Lock()
+
+    def open(self):
+        with self.lock:
+            self.clear()
+            while len(self.offices) >= config.MAX_GUESTS:
+                self.close(min(self.offices, key=lambda k: self.offices[k].used))
+        folder = Path(tempfile.mkdtemp(prefix="kormi-guest-"))
+        office = Office(make_session_factory(f"sqlite:///{folder}/demo.db"), DemoLLM(self.delay), guest=True)
+        office.folder = folder
+        fill(office)
+        if self.start_workers:
+            office.worker.start()
+        key = secrets.token_urlsafe(24)
+        with self.lock:
+            self.offices[key] = office
+        return key
+
+    def find(self, key):
+        office = self.offices.get(key)
+        if office:
+            office.used = time.monotonic()
+        return office
+
+    def clear(self):
+        for key in [k for k, o in self.offices.items() if time.monotonic() - o.used > config.GUEST_MINUTES * 60]:
+            self.close(key)
+
+    def close(self, key):
+        office = self.offices.pop(key)
+        office.worker.stop()
+        office.sessions.kw["bind"].dispose()
+        shutil.rmtree(office.folder, ignore_errors=True)
+
+    def close_all(self):
+        with self.lock:
+            for key in list(self.offices):
+                self.close(key)
+
+
+def fill(office):
+    """Invented sample data, and one goal that is already on its way."""
+    today = date.today()
+    with office.sessions() as db:
+        db.merge(Company(
+            id=1, name=config.COMPANY_NAME, services="Business websites, online shops and booking systems", customers="Small shops and clinics in Khulna",
+            facts="A website with up to 5 pages costs 25,000 taka and takes 3 weeks. An online shop costs 60,000 taka and takes 6 weeks. Support costs 2,000 taka per month.",
+        ))
+        db.add_all([
+            Lead(company="Rina Fashion", person="Rina", email="rina@example.com", notes="Takes orders on paper and loses some of them", source="contact form"),
+            Lead(company="Khulna Dental", person="Dr Hasan", email="hasan@example.com", notes="Wants patients to book online"),
+            Lead(company="Old Town Books", person="Mita", notes="Has a very slow website"),
+            Staff(name="Rafi", job="Developer", pay=30000, leave_left=8), Staff(name="Mitu", job="Designer", pay=26000, leave_left=11),
+            Project(name="Booking system for a clinic", customer="Khulna Dental", status="running", due=today + timedelta(days=18), note="Patients choose a day and a free time."),
+            Project(name="Online shop", customer="Rina Fashion", status="planned"),
+            Thing(name="Hosting", kind="hosting", renews_on=today + timedelta(days=21), cost=4800, supplier="A hosting company"), Thing(name="Laptop", kind="device", quantity=4),
+            Thing(name="Network cable", kind="supply", quantity=3, reorder_at=5),
+            Ticket(person="Salma", company="Salma Bakery", email="salma@example.com", message="The order page shows an error since Monday. Customers call me about it."),
+            MoneyEntry(day=today, direction="out", category="Hosting", amount=1850, note="Test server"), MoneyEntry(day=today, direction="out", category="Tea and snacks", amount=640, receipt=True),
+        ])
+        invoice = new_invoice(db, InvoiceIn(customer="Khulna Dental", email="hasan@example.com", lines=[Line(name="Booking system, first half", quantity=1, price=30000)]))
+        receive(db, invoice, 15000)
+        run = Run(goal="Find small shops that need a website and prepare a first offer for them", demo=True)
+        db.add(run)
+        db.commit()
+    office.llm.delay, delay = 0, office.llm.delay
+    # Work ahead until the first decision, so the visitor finds the office busy and not empty.
+    for _ in range(60):
+        with office.sessions() as db:
+            if any(t.status == "waiting_owner" for t in office.engine.tasks(db, run.id)) or not office.engine.step(run.id):
+                break
+    office.llm.delay = delay

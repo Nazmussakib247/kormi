@@ -72,7 +72,7 @@ class RoutineIn(BaseModel):
     active: bool = True
 
 
-def build(database, sessions, llm):
+def build(database, office):
     api = APIRouter()
 
     def find(db, model, item_id):
@@ -193,16 +193,16 @@ def build(database, sessions, llm):
         return Response(draw(picture, get_company(db).name), media_type="image/svg+xml", headers=headers)
 
     @api.get("/posts")
-    def list_posts(db=Depends(database)):
-        return {"webhook": bool(config.PUBLISH_WEBHOOK), "posts": [books.row(p) for p in db.scalars(select(Post).order_by(Post.id.desc()).limit(200))]}
+    def list_posts(db=Depends(database), place=Depends(office)):
+        return {"webhook": bool(config.PUBLISH_WEBHOOK) and not place.guest, "posts": [books.row(p) for p in db.scalars(select(Post).order_by(Post.id.desc()).limit(200))]}
 
     @api.post("/posts/{post_id}/publish")
-    def publish(post_id: int, data: PublishIn, db=Depends(database)):
+    def publish(post_id: int, data: PublishIn, db=Depends(database), place=Depends(office)):
         post = find(db, Post, post_id)
         if post.status == "published":
             raise HTTPException(409, "This post is already published.")
         if not data.by_hand:
-            if not config.PUBLISH_WEBHOOK:
+            if place.guest or not config.PUBLISH_WEBHOOK:
                 raise HTTPException(409, "Add PUBLISH_WEBHOOK in .env first, or post it by hand.")
             try:
                 httpx.post(config.PUBLISH_WEBHOOK, timeout=30, json={
@@ -262,11 +262,11 @@ def build(database, sessions, llm):
         return save_routine(db, find(db, Routine, routine_id), data)
 
     @api.post("/routines/{routine_id}/start")
-    def start_routine(routine_id: int, db=Depends(database)):
+    def start_routine(routine_id: int, db=Depends(database), place=Depends(office)):
         if db.scalar(select(Run.id).where(Run.status.in_(routines.BUSY)).limit(1)):
             raise HTTPException(409, "The team is still on another goal. Finish or stop it first.")
         run = routines.start(db, find(db, Routine, routine_id), routines.local_now())
-        run.demo = llm.demo
+        run.demo = place.llm.demo
         db.commit()
         return {"id": run.id}
 

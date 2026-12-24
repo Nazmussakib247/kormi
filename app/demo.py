@@ -4,6 +4,7 @@ import json
 import re
 import time
 
+from app.picture import Picture
 from app.engine import Action, Plan, PlannedTask, Report, Review, ReviewStep, Work, WorkStep
 
 
@@ -36,6 +37,8 @@ class DemoLLM:
         done = prompt.count("\nResult: ")
         if name in ("Lead generation", "Sales executive") and done == 0:
             return WorkStep(why="See who is in the list.", tool="list_leads", arguments={"query": "", "page": 1})
+        if name == "Call center agent" and done == 0:
+            return WorkStep(why="Read the question.", tool="read_records", arguments={"table": "tickets", "query": "open"})
         if name == "Accountant" and done == 0:
             return WorkStep(why="Add up the cost.", tool="calculator", arguments={"expression": "3*100 + 6*100 + 2*100"})
         if name == "Sales executive" and done == 1 and "sent back with this feedback" in prompt:
@@ -59,6 +62,8 @@ class DemoLLM:
         if "Leads in the list: 0" not in prompt:
             tasks.insert(2, PlannedTask(agent="sales_executive", title="First email to the best leads", depends_on=[2],
                                         brief="A short, personal email to each lead that scored well and has an email address."))
+        if re.search(r"In the records: [1-9]\d* open ticket", prompt):
+            tasks.append(PlannedTask(agent="call_center_agent", title="Answer the open ticket", brief="Read the oldest open ticket and write a kind reply that promises nothing."))
         return Plan(summary="Marketing brings attention, lead generation finds who fits, sales writes to them, "
                             "and finance prepares the numbers for a first offer.", tasks=tasks)
 
@@ -70,7 +75,15 @@ class DemoLLM:
             return Work(summary="Second version, with one clear next step for the reader." if again else "LinkedIn post about slow websites.",
                         document="A customer opens your website on a phone. It takes nine seconds to load. "
                                  "They close it and call the next shop.\n\nMost owners never see this happen, because nobody calls to complain." + ending,
-                        assumptions=["The load time is an example, not a measurement."])
+                        assumptions=["The load time is an example, not a measurement."],
+                        actions=[Action(type="publish_post", body="A customer opens your website on a phone. It takes nine seconds. They call the next shop." + ending,
+                                        picture=Picture(headline="Nine seconds is too long.", line="A quick website keeps your customers", button="Ask us how", style="night"))])
+        if name == "Call center agent":
+            found = re.search(r'^Result: (\{"tickets".*\})$', prompt, re.M)
+            tickets = json.loads(found.group(1))["tickets"] if found else []
+            t = tickets[-1] if tickets else None
+            return Work(summary="One reply to the oldest ticket.", document="One reply to the oldest open ticket.", actions=[] if t is None else [
+                Action(type="reply_ticket", ticket_id=t["id"], body=f"Hello {t['person']},\n\nI am sorry about this. A technician looks at it today. Which button did you press just before the error?")])
         if name == "Lead generation":
             leads = self.leads(prompt)
             scored = [(l, min(95, 35 + min(len(l["notes"]), 80) // 2 + (20 if l["has_email"] else 0))) for l in leads]

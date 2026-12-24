@@ -19,7 +19,8 @@ from app import config, mailer, office_api, places, routines
 from app.agents import AGENTS, DEPARTMENTS
 from app.db import Email, ExamResult, Lead, Memory, Note, Place, Run, Task, Ticket, ToolUse, get_company, make_session_factory, now
 from app.demo import DemoLLM
-from app.engine import Engine, Worker, lead_from_place, owner_decision
+from app.engine import lead_from_place, owner_decision
+from app.guests import ALLOWED, Guests, Office
 from app.llm import LLM, Brain
 from app.telegram import Bot
 
@@ -110,20 +111,19 @@ def create_app(sessions=None, llm=None, start_worker=True):
     sessions = sessions or make_session_factory()
     if llm is None:
         llm = Brain(LLM(sessions=sessions), DemoLLM())
-    engine = Engine(sessions, llm)
-    with sessions() as db:
-        routines.set_up(db)
-    worker = Worker(sessions, engine)
-    bot = Bot(sessions, engine, worker.wake.set)
+    own = Office(sessions, llm)
+    bot = Bot(sessions, own.engine, own.worker.wake.set)
+    guests = Guests(start_workers=start_worker, delay=getattr(llm, "guest_delay", 2.0))
 
     @asynccontextmanager
     async def lifespan(app):
         if start_worker:
-            worker.start()
+            own.worker.start()
             bot.start()
         yield
-        worker.stop()
+        own.worker.stop()
         bot.stop()
+        guests.close_all()
 
     app = FastAPI(title=config.APP_NAME, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(
@@ -131,30 +131,57 @@ def create_app(sessions=None, llm=None, start_worker=True):
         https_only=config.COOKIE_SECURE, max_age=7 * 24 * 3600,
     )
 
-    def database():
+    def office(request: Request):
+        """The owner's company for the owner, and a visitor's own sample company for a visitor."""
+        if request.session.get("owner"):
+            return own
+        found = guests.find(request.session.get("guest", ""))
+        if found is None:
+            raise HTTPException(401, "Sign in first.")
+        if not ALLOWED.match(request.url.path):
+            raise HTTPException(403, "This part is closed in the demo.")
+        return found
+
+    def database(place=Depends(office)):
+        with place.sessions() as db:
+            yield db
+
+    def own_database():
+        """For the public pages, which always belong to the real company."""
         with sessions() as db:
             yield db
 
-    def owner(request: Request):
-        if not request.session.get("owner"):
-            raise HTTPException(401, "Sign in first.")
+    signed_in = [Depends(office)]
 
-    signed_in = [Depends(owner)]
+    @app.post("/api/demo", dependencies=[Depends(RateLimit(40, 3600))])
+    def visit(request: Request):
+        if not config.DEMO_FOR_VISITORS:
+            raise HTTPException(404, "Not found.")
+        if not guests.find(request.session.get("guest", "")):
+            request.session.clear()
+            request.session["guest"] = guests.open()
+        return {"ok": True}
+
+    def known(request):
+        return bool(request.session.get("owner") or guests.find(request.session.get("guest", "")))
 
     @app.post("/api/login", dependencies=[Depends(RateLimit(15, 600))])
     def login(data: LoginIn, request: Request):
         if not hmac.compare_digest(data.password.encode(), config.OWNER_PASSWORD.encode()):
             raise HTTPException(401, "That password is not right.")
+        request.session.clear()
         request.session["owner"] = True
         return {"ok": True}
 
     @app.post("/api/logout")
     def logout(request: Request):
+        if request.session.get("guest") in guests.offices:
+            guests.close(request.session["guest"])
         request.session.clear()
         return {"ok": True}
 
     @app.get("/api/overview", dependencies=signed_in)
-    def overview(db=Depends(database)):
+    def overview(db=Depends(database), place=Depends(office)):
         company = get_company(db)
         runs = db.scalars(select(Run).order_by(Run.id.desc()).limit(30)).all()
         waiting = db.execute(
@@ -162,8 +189,9 @@ def create_app(sessions=None, llm=None, start_worker=True):
         ).all()
         return {
             "app": config.APP_NAME,
-            "demo": llm.demo,
-            "email_ready": mailer.ready(),
+            "demo": place.llm.demo,
+            "guest": place.guest,
+            "email_ready": mailer.ready() and not place.guest,
             "open_tickets": db.scalar(select(func.count()).select_from(Ticket).where(Ticket.status.in_(("open", "ready")))),
             "company": row(company),
             "agents": [{"key": a.key, "name": a.name, "job": a.job, "reviewer": a.reviewer} for a in AGENTS.values()],
@@ -248,8 +276,8 @@ def create_app(sessions=None, llm=None, start_worker=True):
         db.commit()
 
     @app.get("/api/memories", dependencies=signed_in)
-    def list_memories(db=Depends(database)):
-        found = select(Memory).where(Memory.active, Memory.demo == llm.demo).order_by(Memory.id.desc()).limit(200)
+    def list_memories(db=Depends(database), place=Depends(office)):
+        found = select(Memory).where(Memory.active, Memory.demo == place.llm.demo).order_by(Memory.id.desc()).limit(200)
         return [row(m) for m in db.scalars(found)]
 
     @app.delete("/api/memories/{memory_id}", dependencies=signed_in, status_code=204)
@@ -280,7 +308,7 @@ def create_app(sessions=None, llm=None, start_worker=True):
 
     # The public form on /contact. This is how strangers become leads.
     @app.post("/api/contact", dependencies=[Depends(RateLimit(60, 600))])
-    def contact(data: ContactIn, db=Depends(database)):
+    def contact(data: ContactIn, db=Depends(own_database)):
         if data.website:
             return {"ok": True}
         if data.topic == "help":
@@ -296,21 +324,21 @@ def create_app(sessions=None, llm=None, start_worker=True):
         return {"ok": True}
 
     @app.get("/api/public")
-    def public(db=Depends(database)):
+    def public(db=Depends(own_database)):
         company = get_company(db)
-        return {"name": company.name or config.APP_NAME, "services": company.services}
+        return {"name": company.name or config.APP_NAME, "services": company.services, "demo": config.DEMO_FOR_VISITORS}
 
     @app.post("/api/runs", dependencies=signed_in, status_code=201)
-    def start_run(data: RunIn, db=Depends(database)):
+    def start_run(data: RunIn, db=Depends(database), place=Depends(office)):
         if db.scalar(select(Run.id).where(Run.status.in_(routines.BUSY)).limit(1)):
             raise HTTPException(409, "The team is still on another goal. Finish or stop it first.")
         company = get_company(db)
         if not (company.name and company.services):
             raise HTTPException(409, "Write your services on the Company page first, so the agents know what you sell.")
-        run = Run(goal=data.goal.strip(), demo=llm.demo)
+        run = Run(goal=data.goal.strip(), demo=place.llm.demo)
         db.add(run)
         db.commit()
-        worker.wake.set()
+        place.worker.wake.set()
         return {"id": run.id}
 
     @app.get("/api/runs/{run_id}", dependencies=signed_in)
@@ -354,31 +382,31 @@ def create_app(sessions=None, llm=None, start_worker=True):
         return {"ok": True}
 
     @app.post("/api/runs/{run_id}/resume", dependencies=signed_in)
-    def resume_run(run_id: int, db=Depends(database)):
+    def resume_run(run_id: int, db=Depends(database), place=Depends(office)):
         run = get_or_404(db, Run, run_id)
         if run.status != "paused":
             raise HTTPException(409, "Only a paused goal can continue.")
         planned = db.scalar(select(Task.id).where(Task.run_id == run.id).limit(1))
         run.status, run.error, run.calls = "running" if planned else "planning", "", 0
         db.commit()
-        worker.wake.set()
+        place.worker.wake.set()
         return {"ok": True}
 
     @app.post("/api/tasks/{task_id}/decision", dependencies=signed_in)
-    def decide(task_id: int, data: DecisionIn, db=Depends(database)):
+    def decide(task_id: int, data: DecisionIn, db=Depends(database), place=Depends(office)):
         task = get_or_404(db, Task, task_id)
         try:
-            owner_decision(db, engine, task, data.decision, data.feedback.strip())
+            owner_decision(db, place.engine, task, data.decision, data.feedback.strip())
         except ValueError as e:
             raise HTTPException(409, str(e))
-        worker.wake.set()
+        place.worker.wake.set()
         return {"ok": True}
 
-    app.include_router(office_api.build(database, sessions, llm), prefix="/api", dependencies=signed_in)
+    app.include_router(office_api.build(database, office), prefix="/api", dependencies=signed_in)
 
     @app.get("/invoice/{invoice_id}")
     def invoice_page(request: Request, invoice_id: int):
-        if not request.session.get("owner"):
+        if not known(request):
             return RedirectResponse("/login")
         return FileResponse(STATIC / "invoice.html")
 
@@ -388,7 +416,7 @@ def create_app(sessions=None, llm=None, start_worker=True):
 
     @app.get("/")
     def home(request: Request):
-        if not request.session.get("owner"):
+        if not known(request):
             return RedirectResponse("/login")
         return FileResponse(STATIC / "index.html")
 
