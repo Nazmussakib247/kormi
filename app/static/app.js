@@ -15,7 +15,7 @@ const RUN_STATE = {
 const EMAIL_STATE = { queued: "Waiting to be sent", sending: "Sending", sent: "Sent", failed: "Not sent", not_sent: "Not sent" };
 const TOOL_NAMES = {
   calculator: "used the calculator", search_memory: "searched the memory", read_task: "read another file",
-  list_leads: "looked through the leads", remember: "noted a lesson", find_businesses: "searched the map",
+  list_leads: "looked through the leads", read_lead: "read one lead", remember: "noted a lesson", find_businesses: "searched the map",
 };
 const IDEAS = [
   "Find dental clinics in Khulna that show no website on the map, and prepare an offer for them",

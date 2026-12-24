@@ -1,0 +1,145 @@
+"""The same full check for every agent. Each department file adds its own answers and extra tests."""
+
+import tempfile
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+
+from sqlalchemy import select
+
+from app.agents import AGENTS, DEPARTMENTS
+from app.db import Company, Lead, MapFile, Memory, Note, Place, Run, Task, ToolUse, make_session_factory
+from app.engine import Engine, Review
+from app.exam import examine
+from app.exam_tasks import COMPANY, LEADS
+from app.tools import TOOLS, tools_for
+from tests.test_engine import GOOD, REPORT, FakeLLM, plan, use, work
+
+SENT_BACK = Review(approved=False, score=4, feedback="Name the exact next step.")
+TOOL_USES = {
+    "calculator": (dict(expression="1200 * 3"), "= 3600"),
+    "search_memory": (dict(query="clinic owners"), "Clinic owners answer in the evening"),
+    "read_task": (dict(number=1), "The first finished document"),
+    "list_leads": (dict(query="rina"), "Rina Fashion"),
+    "read_lead": (dict(id=2), "Wants patients to book online"),
+    "find_businesses": (dict(kind="dentist", place="Khulna"), "Rupsha Dental"),
+    "remember": (dict(text="Short offers get faster answers."), "Noted"),
+}
+
+
+@dataclass
+class Case:
+    good: str
+    bad: str
+    sums: list = field(default_factory=list)
+    actions: list = field(default_factory=list)
+    bad_actions: list = field(default_factory=list)
+
+
+@contextmanager
+def office():
+    with tempfile.TemporaryDirectory() as folder:
+        sessions = make_session_factory(f"sqlite:///{folder}/office.db")
+        with sessions() as db:
+            db.add(Company(id=1, **COMPANY))
+            db.add_all([Lead(**lead) for lead in LEADS])
+            db.add(Memory(agent="support_manager", text="Clinic owners answer in the evening.", active=True))
+            db.add(MapFile(id=1, name="sample", places=1))
+            db.add(Place(id="node/1", kind="dentist", name="Rupsha Dental", phone="01900000000", lat=22.82, lon=89.55))
+            db.commit()
+        yield sessions
+        sessions.kw["bind"].dispose()
+
+
+def run_goal(sessions, *answers, goal="Do good work for a clinic in Khulna"):
+    llm = FakeLLM(*answers)
+    engine = Engine(sessions, llm)
+    with sessions() as db:
+        run = Run(goal=goal)
+        db.add(run)
+        db.commit()
+    while engine.step(run.id):
+        pass
+    db = sessions()
+    tasks = db.scalars(select(Task).where(Task.run_id == run.id).order_by(Task.number)).all()
+    return db, db.get(Run, run.id), tasks, llm
+
+
+def sums(case):
+    return [use("calculator", expression=s) for s in case.sums]
+
+
+def check_agent(key, case):
+    check_cycle(key, case)
+    check_tools(key)
+    check_exam(key, case)
+
+
+def reviewer_sums(agent):
+    return [type_step("calculator", expression="2 + 2")] if agent.must_calculate else []
+
+
+def type_step(tool, **arguments):
+    from app.engine import ReviewStep
+    return ReviewStep(tool=tool, arguments=arguments)
+
+
+def check_cycle(key, case):
+    """Work, sent back with feedback, improved, approved, reported."""
+    agent = AGENTS[key]
+    reviewer = AGENTS[agent.reviewer]
+    with office() as sessions:
+        first = [*sums(case), work("The first version, still too thin.")]
+        second = [*sums(case), work(case.good, case.actions)]
+        db, run, (task,), llm = run_goal(
+            sessions, plan((key, [])), *first, *reviewer_sums(agent), SENT_BACK, *second, *reviewer_sums(agent), GOOD,
+            *([] if any(a.type == "send_email" for a in case.actions) else [REPORT]),
+        )
+        assert run.error == "", run.error
+        assert task.version == 2 and task.output["document"] == case.good
+        assert task.status == ("waiting_owner" if any(a.type == "send_email" for a in case.actions) else "approved")
+        writing = llm.asked[1]
+        assert f"You are the {agent.name} agent" in writing[1] and agent.job in writing[1]
+        assert COMPANY["facts"] in writing[2]
+        improving = llm.asked[1 + len(first) + len(reviewer_sums(agent)) + 1]
+        assert "Name the exact next step." in improving[2]
+        marking = next(a for a in llm.asked if a[0] == "reviewer")
+        assert f"You are the {reviewer.name} agent" in marking[1]
+        assert all(check in marking[1] for check in agent.checks)
+        kinds = [n.kind for n in db.scalars(select(Note).where(Note.task_id == task.id).order_by(Note.id))]
+        assert kinds[:4] == ["submitted", "sent_back", "submitted", "approved"]
+        db.close()
+
+
+def check_tools(key):
+    """Every tool the agent has works, and every other tool is refused."""
+    agent = AGENTS[key]
+    mine = tools_for(agent, reviewing=False)
+    with office() as sessions:
+        steps = [use(name, **TOOL_USES[name][0]) for name in mine]
+        db, run, tasks, _ = run_goal(
+            sessions, plan(("qc_inspector", []), (key, [])), work("The first finished document of this goal"), GOOD,
+            *steps, work("The finished document 2026"), *reviewer_sums(agent), GOOD, REPORT,
+        )
+        assert run.status == "done", run.error
+        used = db.scalars(select(ToolUse).where(ToolUse.task_id == tasks[1].id, ToolUse.role == "worker").order_by(ToolUse.id)).all()
+        assert [u.tool for u in used] == mine
+        for u in used:
+            assert u.ok and TOOL_USES[u.tool][1] in u.result, (u.tool, u.result)
+        db.close()
+    for name in set(TOOLS) - set(mine):
+        with office() as sessions:
+            db, run, _, _ = run_goal(sessions, plan((key, [])), use(name, **TOOL_USES[name][0]))
+            assert "there is no tool" in run.error
+            db.close()
+
+
+def check_exam(key, case):
+    """The exam accepts a right answer and catches a wrong one, whatever the examiner says."""
+    result = examine(FakeLLM(*sums(case), work(case.good, case.actions), GOOD), key)
+    assert result.passed, (key, result.problems)
+    result = examine(FakeLLM(*sums(case), work(case.bad, case.bad_actions), GOOD), key)
+    assert not result.passed and result.problems, f"{key}: the wrong answer passed"
+
+
+def staff(department):
+    return {a.key for d in DEPARTMENTS if d.key == department for a in d.agents}

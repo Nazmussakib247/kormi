@@ -10,9 +10,11 @@ from sqlalchemy import func, select
 
 from app import config, mailer
 from app.agents import AGENTS, CEO, DEPARTMENTS, WORKERS
+from app.code_checks import broken_python, leaked_secret
 from app.db import Email, Lead, Memory, Note, Place, Run, Task, ToolUse, get_company, now
 from app.llm import LLMError
 from app.places import whatsapp_number
+from app.tables import wrong_total
 from app.tools import TOOLS, Context, label, tools_for, use
 
 log = logging.getLogger("kormi.engine")
@@ -53,7 +55,7 @@ class Action(BaseModel):
 
 class Work(BaseModel):
     summary: str = Field(min_length=5, description="One or two sentences for the reviewer")
-    document: str = Field(min_length=20, description="The finished work in Markdown")
+    document: str = Field(min_length=10, description="The finished work in Markdown")
     assumptions: list[str] = []
     actions: list[Action] = []
 
@@ -137,10 +139,12 @@ class Engine:
     def think(self, db, run, task, agent, role, activity, system, prompt, shape, check=None):
         """Let an agent choose its own steps: use a tool, look at the result, go on until it is finished."""
         version = task.version if role == "reviewer" else task.version + 1
+        # Whoever checks figures has to work them out again, whatever department they are from.
+        figures = AGENTS[task.agent].must_calculate
         names = tools_for(agent, role == "reviewer")
         system += "\n\nYou choose your own steps. Each time, either use one tool or finish.\nYour tools:\n"
         system += "\n".join(f"- {name}: {TOOLS[name].about}" for name in names)
-        if agent.must_calculate:
+        if figures:
             system += "\nUse the calculator for every total. Never work out figures in your head."
 
         while True:
@@ -164,7 +168,7 @@ class Engine:
                 if step.final is None:
                     return "choose a tool or give the finished answer in final"
                 document = step.final.document if role == "worker" else task.output["document"]
-                if agent.must_calculate and not calculated and not last and re.search(r"\d", document):
+                if figures and not calculated and not last and re.search(r"\d", document):
                     return "use the calculator to check the figures before you finish"
                 return check(step.final) if check else None
 
@@ -280,7 +284,10 @@ class Engine:
         parts = [self.background(db, run), f"Your task: {task.title}\n{task.brief}"]
         for other in tasks:
             if other.number in task.depends_on and other.output:
-                parts.append(f"Result of task {other.number}, {other.title}:\n{other.output['document'][:6000]}")
+                text = other.output["document"]
+                if len(text) > 6000:
+                    text = f"{text[:6000]}\n(Cut here. Use read_task with number {other.number} to read all of it.)"
+                parts.append(f"Result of task {other.number}, {other.title}:\n{text}")
         approved = [t for t in tasks if t.status == "approved" and t.number not in task.depends_on]
         if approved:
             parts.append("Other approved tasks you can read: " + ", ".join(f"{t.number}. {t.title}" for t in approved))
@@ -303,6 +310,9 @@ class Engine:
 
     def check_work(self, db, agent, work):
         """Rules that code can check. These do not depend on the reviewer's opinion."""
+        problem = wrong_total(work.document) or broken_python(work.document) or leaked_secret(work.document)
+        if problem:
+            return problem
         emailed, added, messaged = set(), set(), set()
         for action in work.actions:
             if action.type not in agent.actions:
@@ -345,6 +355,8 @@ class Engine:
                 if blocked:
                     return f"lead {lead.id} cannot be emailed: {blocked}"
                 emailed.add(lead.id)
+        if emailed & messaged:
+            return f"lead {min(emailed & messaged)} gets both an email and a message, choose one"
         if len(emailed) + len(messaged) > MAX_EMAILS_PER_TASK:
             return f"at most {MAX_EMAILS_PER_TASK} emails and messages are allowed in one task"
         if len(added) > MAX_NEW_LEADS_PER_TASK:

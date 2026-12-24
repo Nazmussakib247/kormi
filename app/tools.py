@@ -12,6 +12,7 @@ from app.agents import AGENTS
 from app.db import Lead, Memory, Run, Task, now
 
 RESULT_LIMIT = 10000
+PART_SIZE = 8000
 MEMORIES_PER_TASK = 3
 
 
@@ -91,11 +92,16 @@ class RememberIn(BaseModel):
 
 class ReadTaskIn(BaseModel):
     number: int
+    part: int = Field(default=1, ge=1, le=50)
 
 
 class ListLeadsIn(BaseModel):
     query: str = Field(default="", max_length=100)
     page: int = Field(default=1, ge=1, le=100)
+
+
+class ReadLeadIn(BaseModel):
+    id: int
 
 
 class FindBusinessesIn(BaseModel):
@@ -140,7 +146,12 @@ def read_task(ctx, data):
     task = ctx.db.scalar(select(Task).where(Task.run_id == ctx.run.id, Task.number == data.number))
     if task is None or task.id == ctx.task.id or task.status != "approved":
         raise ToolError("there is no approved task with that number in this goal")
-    return f"{task.title}, by {label(task.agent)}:\n{task.output['document']}"
+    text = task.output["document"]
+    parts = max(1, -(-len(text) // PART_SIZE))
+    if data.part > parts:
+        raise ToolError(f"task {data.number} has only {parts} parts")
+    start = (data.part - 1) * PART_SIZE
+    return f"{task.title}, by {label(task.agent)}, part {data.part} of {parts}:\n{text[start:start + PART_SIZE]}"
 
 
 def list_leads(ctx, data):
@@ -155,7 +166,7 @@ def list_leads(ctx, data):
         return "No leads found."
     return json.dumps({
         "leads": [
-            {"id": l.id, "company": l.company, "person": l.person, "has_email": bool(l.email), "notes": l.notes[:300],
+            {"id": l.id, "company": l.company, "person": l.person, "has_email": bool(l.email), "notes": l.notes[:300], "notes_cut": len(l.notes) > 300,
              "status": l.status, "score": l.score, "website": l.website, "address": l.address,
              "days_since_contact": (now() - l.emailed_at).days if l.emailed_at else None,
              "can_email": not why_not_email(l), "can_message": not why_not_message(l)}
@@ -163,6 +174,14 @@ def list_leads(ctx, data):
         ],
         "more_pages": len(rows) > 15,
     }, ensure_ascii=False)
+
+
+def read_lead(ctx, data):
+    lead = ctx.db.get(Lead, data.id)
+    if lead is None:
+        raise ToolError(f"there is no lead with id {data.id}")
+    fields = ("id", "company", "person", "phone", "website", "address", "source", "status", "score", "reason", "notes")
+    return json.dumps({f: getattr(lead, f) for f in fields}, ensure_ascii=False)
 
 
 def find_businesses(ctx, data):
@@ -196,8 +215,9 @@ class Tool:
 TOOLS = {t.name: t for t in [
     Tool(calculator, CalculatorIn, 'Works out a sum exactly. Arguments: {"expression": "(3*100 + 250) * 1.15"}'),
     Tool(search_memory, SearchIn, 'Searches lessons and approved work from earlier goals. Arguments: {"query": "website price"}'),
-    Tool(read_task, ReadTaskIn, 'Reads the full result of an approved task in this goal. Arguments: {"number": 2}'),
+    Tool(read_task, ReadTaskIn, 'Reads the full result of an approved task in this goal. Arguments: {"number": 2, "part": 1}'),
     Tool(list_leads, ListLeadsIn, 'Lists leads, 15 to a page. Arguments: {"query": "clinic", "page": 1}. Leave query empty for all'),
+    Tool(read_lead, ReadLeadIn, 'Reads everything about one lead, with the whole message. Arguments: {"id": 3}. Use it when notes_cut is true'),
     Tool(find_businesses, FindBusinessesIn,
          'Finds real businesses on OpenStreetMap. Arguments: {"kind": "dentist", "place": "Khulna", "page": 1}. '
          f'Kinds: {", ".join(places.KINDS)}'),
@@ -208,7 +228,7 @@ TOOLS = {t.name: t for t in [
 def tools_for(agent, reviewing):
     names = ["calculator", "search_memory", "read_task"]
     if agent.sees_leads:
-        names.append("list_leads")
+        names += ["list_leads", "read_lead"]
     if agent.uses_map:
         names.append("find_businesses")
     if not reviewing:

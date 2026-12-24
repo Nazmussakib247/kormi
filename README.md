@@ -8,7 +8,7 @@ You give the company a goal. The CEO agent splits it into tasks. Each task goes 
 
 1. The CEO picks an agent for the task.
 2. The agent chooses its own steps. It can use a tool, look at the result and decide what to do next, up to 7 times.
-3. Code checks the hard rules, for example that an emailed lead exists and allows contact.
+3. Code checks the hard rules: an emailed lead exists and allows contact, table totals and quantity x price are right, Python code has no syntax error, and no secret key is in the text.
 4. A different agent reviews the work with its own tools and gives a score from 1 to 10. A score of 7 or more passes.
 5. Below 7, the work goes back with feedback. This can happen twice. After that, the owner decides.
 
@@ -18,11 +18,12 @@ Emails wait for the owner by default. The Company page has a switch that lets th
 
 | Tool | What it does | Who has it |
 |---|---|---|
-| calculator | Works out sums exactly, without running code | Everyone. Finance, audit, payroll, the CFO and the data analyst must use it for figures |
+| calculator | Works out sums exactly, without running code | Everyone. Agents who work with money or capacity must use it for figures, and so must whoever reviews them |
 | search_memory | Finds lessons and approved work from earlier goals | Everyone |
 | read_task | Reads an approved result from the same goal | Everyone |
 | find_businesses | Finds real businesses on OpenStreetMap by kind and town | Lead generation and the territory manager |
 | list_leads | Searches the lead list | Sales, marketing, customer service and the CMO |
+| read_lead | Reads one lead with the whole message | The same people |
 | remember | Saves a short lesson | The agent doing the work |
 
 A lesson only counts after the reviewer approves the task. What the owner writes when sending work back is remembered too. The Company page lists every lesson, and the owner can delete any of them.
@@ -62,7 +63,7 @@ python run.py
 
 Set `OWNER_PASSWORD` in `.env` first, then open http://localhost:8000. Without an API key the app runs in demo mode, where every answer is canned.
 
-Run the tests with `python -m pytest`.
+Run the tests with `python -m pytest`. `tests/departments` has one file for each of the 14 departments and takes every agent through its whole job. These tests use prepared answers, so they check the app and not the AI model.
 
 ## Find real leads
 

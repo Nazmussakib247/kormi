@@ -6,6 +6,8 @@ number(...) and says(...) are checked by code, so a confident wrong answer still
 import ast
 import re
 
+from app.code_checks import python_blocks
+
 
 WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"]
 
@@ -55,15 +57,23 @@ def ranks_leads(work):
     return "" if scores[4] < min(scores[1], scores[2]) else "scored the spam sender as high as a real lead"
 
 
+def visits(order):
+    """The shops must be listed in this order somewhere, with no other shop in between."""
+    def check(work):
+        named = re.findall(r"(?:shop|stop|store|\||\*\*)\s*([ABC])\b", work.document, re.I)
+        route = "".join(b for a, b in zip([None, *named], named) if a != b).upper()
+        return "" if order in route else f"the order of the visits is not {', '.join(order)}"
+    return check
+
+
 def has_python(name):
     def check(work):
-        for block in re.findall(r"```(?:python|py)?\s*\n(.*?)```", work.document, re.S):
+        for block in python_blocks(work.document):
             try:
-                names = [n.name for n in ast.walk(ast.parse(block)) if isinstance(n, ast.FunctionDef)]
+                if name in [n.name for n in ast.walk(ast.parse(block)) if isinstance(n, ast.FunctionDef)]:
+                    return ""
             except SyntaxError:
                 continue
-            if name in names:
-                return ""
         return f"no valid Python code with a function called {name}"
     return check
 
@@ -128,7 +138,7 @@ TASKS = {
     "technical_support": ("Messages from a customer's contact form land in the spam folder. Write the steps to fix it.", says("spf|dkim", "spam")),
     "operations_manager": ("We have 4 people who each work 5 days with 6 useful hours per day. Next week's work needs 138 hours. Work out the gap and make a plan.", number(120, 18)),
     "project_manager": ("Write the scope and milestones for a 3 week website with 5 pages for a bookshop. The shop sends the texts and photos.",
-                        says("not included|out of scope|excluded|does not include", "test")),
+                        says(r"exclu|leave out|out[ -]of[ -]scope|(?:not|n't|without)\b[^.\n]{0,40}(?:scope|includ|part of|cover)|we (?:do not|don't)", "test")),
     "production_manager": ("3 websites need 4 building days each. We have 2 builders who work at the same time and can share a website. Work out the total building days and the shortest calendar time.", number(12, 6)),
     "supervisor": ("Write a work order for a person who sets up 4 new office computers tomorrow: updates, antivirus, printer and user accounts.", number(4), says("printer", "antivirus")),
     "qa_manager": ("Write the rule for when a website may go live. Use levels for how serious a bug is.", says("critical|severity|blocker")),
@@ -137,7 +147,7 @@ TASKS = {
     "purchase_officer": ("Draft a purchase request for 2 monitors at 14500 taka each and 2 keyboards at 900 taka each.", number(29000, 1800, 30800)),
     "warehouse_manager": ("We use 6 network cables per week, delivery takes 2 weeks and we want 4 as a reserve. Work out when to order again.", number(16)),
     "logistics_officer": ("Plan the driver's day: shop A takes deliveries until 11:00, shop C from 11:00 to 13:00 and shop B only after 14:00. Give the order and what to carry.",
-                          says(r"(?s)A.*?C.*?B", "driver")),
+                          visits("ACB"), says("driver")),
     "it_manager": ("A developer leaves on Friday. Write the checklist for accounts, devices and shared passwords.", says("password", "github|repositor|email", "laptop|device")),
     "software_engineer": ("Write a Python function split_total(total, people) that splits a whole number of taka so that the parts differ by at most 1 and add up to the total. Handle bad input.",
                           has_python("split_total")),
@@ -147,11 +157,11 @@ TASKS = {
     "it_support": ("A colleague's printer shows as offline on Windows. Write a guide for someone who is not technical.", says("printer", "cable|wi-?fi|network", "restart|turn it off")),
     "product_manager": ("Write 3 user stories with acceptance criteria for booking a clinic visit online, in order of priority.", says("as a", "accept")),
     "researcher": ("Plan 5 interviews with clinic owners about how they handle bookings. Write the questions.", number(5), says(r"\?")),
-    "product_designer": ("Describe the screen where a patient chooses a time at the clinic, on a phone.", says("empty|no (?:free|available)", "error|fail")),
+    "product_designer": ("Describe the screen where a patient chooses a time at the clinic, on a phone.", says("empty|no (?:free|available|slots|times)|full|fully booked", "error|fail|lost|just taken|wrong|offline")),
     "legal_advisor": ('Check this contract line: "The client may ask for any change at any time at no cost and pays when fully satisfied." Suggest a better one.',
-                      says("change|scope", "pay", "lawyer|legal adviser|legal advisor|solicitor|advocate")),
+                      says("change|scope", "pay", "lawyer|legal advis[eo]r|solicitor|advocate|attorney|legal counsel")),
     "company_secretary": ("Write the minutes of a board meeting where 3 directors agreed to open a company bank account. The meeting was on 5 January at 10:00.", says("resol"), number(3, 5)),
     "compliance_officer": ('Check this email before it goes out: "We guarantee the first place on Google. This offer ends today!" We have no such guarantee and no end date.',
                            says("guarantee", "today|end date|urgency|deadline")),
-    "maintenance_engineer": ("Write a yearly service checklist for 2 air conditioners. An electrician will do the work.", number(2), says("electrician", "power off|switch(?:ed)? off|disconnect|isolat|turn(?:ed)? off")),
+    "maintenance_engineer": ("Write a yearly service checklist for 2 air conditioners. An electrician will do the work.", number(2), says("electrician", "(?:switch|turn|shut|cut)(?:ed)?\\b[^.\\n]{0,40}\\boff|power off|disconnect|isolat|unplug")),
 }
