@@ -4,6 +4,8 @@ import json
 import re
 import time
 
+from app.answers import Answer, SearchWords
+from app.documents import MARK, related, tokens
 from app.picture import Picture
 from app.engine import Action, Plan, PlannedTask, Report, Review, ReviewStep, Work, WorkStep
 
@@ -18,6 +20,10 @@ class DemoLLM:
         time.sleep(self.delay)
         agent = re.search(r"You are the (.+?) agent", system)
         name = agent.group(1) if agent else "CEO"
+        if shape is SearchWords:
+            return SearchWords(queries=[re.search(r"The question: (.*)", prompt).group(1)[:200]])
+        if shape is Answer:
+            return self.quote(prompt)
         if shape is Plan:
             return self.plan(prompt)
         if shape is ReviewStep:
@@ -32,6 +38,21 @@ class DemoLLM:
                 "*This is a demo run. Every text in it is a fixed example.*"
             ))
         return self.next_step(name, prompt)
+
+    def quote(self, prompt):
+        """No AI is involved, so the demo shows the sentence that shares most words with the question."""
+        passages, question = prompt.removeprefix("Passages:\n").rsplit("\n\nThe question: ", 1)
+        best, mark, asked = (0, "", ""), "", set(tokens(question))
+        for line in passages.split("\n"):
+            if MARK.fullmatch(line):
+                mark = line
+                continue
+            for sentence in re.split(r"(?<=[.!?।])\s+", line):
+                shared = sum(max((related(a, w) for w in set(tokens(sentence))), default=0) for a in asked)
+                best = max(best, (shared, sentence, mark), key=lambda b: b[0])
+        if best[0] < 0.4 * len(asked):
+            return Answer(found=False, answer="The documents say nothing about this.")
+        return Answer(found=True, answer=f"{best[1]} {best[2]}")
 
     def next_step(self, name, prompt):
         done = prompt.count("\nResult: ")

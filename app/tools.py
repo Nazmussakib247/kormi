@@ -7,7 +7,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import or_, select
 
-from app import books, places, sandbox
+from app import books, documents, places, sandbox
 from app.agents import AGENTS
 from app.db import Lead, Memory, Run, Task, now
 
@@ -86,6 +86,10 @@ class SearchIn(BaseModel):
     query: str = Field(min_length=2, max_length=200)
 
 
+class DocumentsIn(BaseModel):
+    query: str = Field(min_length=2, max_length=200)
+
+
 class RememberIn(BaseModel):
     text: str = Field(min_length=10, max_length=300)
 
@@ -144,6 +148,16 @@ def search_memory(ctx, data):
         found.append((score, f"Earlier work by {label(t.agent)}, {t.title}:\n{t.output['document'][:1200]}"))
     best = sorted((f for f in found if f[0]), key=lambda f: -f[0])[:4]
     return "\n\n".join(text for _, text in best) or "Nothing about that in memory."
+
+
+def levels(agent):
+    return documents.LEVELS["management" if agent.private else "team"]
+
+
+def search_documents(ctx, data):
+    """Find passages in the company's own documents."""
+    found = documents.find(ctx.db, data.query, levels(ctx.agent))
+    return "\n\n".join(f"{mark}\n{text}" for mark, text in found) or "No passage has these words. Try the words the document itself would use, in its own language."
 
 
 def remember(ctx, data):
@@ -246,6 +260,9 @@ class Tool:
 TOOLS = {t.name: t for t in [
     Tool(calculator, CalculatorIn, 'Works out a sum exactly. Arguments: {"expression": "(3*100 + 250) * 1.15"}'),
     Tool(search_memory, SearchIn, 'Searches lessons and approved work from earlier goals. Arguments: {"query": "website price"}'),
+    Tool(search_documents, DocumentsIn,
+         'Finds passages in the company\'s own documents, by words. Arguments: {"query": "annual leave days"}. '
+         'Each passage starts with its source mark. Copy that mark after what you take from it'),
     Tool(read_task, ReadTaskIn, 'Reads the full result of an approved task in this goal. Arguments: {"number": 2, "part": 1}'),
     Tool(list_leads, ListLeadsIn, 'Lists leads, 15 to a page. Arguments: {"query": "clinic", "page": 1}. Leave query empty for all'),
     Tool(read_lead, ReadLeadIn, 'Reads everything about one lead, with the whole message. Arguments: {"id": 3}. Use it when notes_cut is true'),
@@ -264,7 +281,7 @@ TOOLS = {t.name: t for t in [
 
 
 def tools_for(agent, reviewing):
-    names = ["calculator", "search_memory", "read_task"]
+    names = ["calculator", "search_memory", "search_documents", "read_task"]
     if agent.sees_leads:
         names += ["list_leads", "read_lead"]
     if "money" in agent.records:

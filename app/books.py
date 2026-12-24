@@ -9,7 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import String, cast, or_, select
 
-from app.db import Invoice, MoneyEntry, Project, Staff, Thing, Ticket
+from app.db import Document, Invoice, MoneyEntry, Project, Staff, Thing, Ticket
 
 ZERO = Decimal(0)
 Amount = Field(ge=0, le=10**12, decimal_places=2)
@@ -176,5 +176,5 @@ def at_a_glance(db):
     return (
         f"In the records: {count(Ticket, Ticket.status == 'open')} open tickets, {count(Invoice, Invoice.status == 'sent')} unpaid invoices, "
         f"{count(MoneyEntry)} money entries, {count(Staff, Staff.active)} staff, {count(Thing)} things, "
-        f"{count(Project, Project.status != 'done')} open projects."
+        f"{count(Project, Project.status != 'done')} open projects, {count(Document)} company documents."
     )

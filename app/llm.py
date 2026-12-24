@@ -155,6 +155,9 @@ class Brain:
     def demo(self):
         return not self.real.providers
 
+    def now(self):
+        return self.canned if self.demo else self.real
+
     def for_run(self, run):
         # A goal that started as a demo ends as one, so canned and real work never mix.
         return self.canned if run.demo else self.real

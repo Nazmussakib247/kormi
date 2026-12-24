@@ -16,6 +16,8 @@ class Agent:
     # Which of the company's records the agent may read. Only "salaries" shows pay.
     records: tuple = ()
     runs_code: bool = False
+    # May use documents that are only for management.
+    private: bool = False
 
 
 @dataclass(frozen=True)
@@ -260,6 +262,8 @@ RECORDS = {
     "compliance_officer": ("tickets", "money", "invoices"),
     "maintenance_engineer": ("things",),
 }
+# These departments may use documents marked "management". The receptionist talks to visitors, so not her.
+PRIVATE = {"management", "hr", "finance", "audit", "legal"}
 RUN_CODE = {"software_engineer", "qa_manager", "qc_inspector", "data_analyst"}
 
 
@@ -270,7 +274,7 @@ def build():
             agents[a.key] = Agent(
                 a.key, a.name, a.job, a.reviewer, a.checks + d.checks, a.actions, d.name,
                 a.sees_leads or d.sees_leads, a.must_calculate or d.must_calculate, a.uses_map,
-                RECORDS.get(a.key, ()), a.key in RUN_CODE,
+                RECORDS.get(a.key, ()), a.key in RUN_CODE, d.key in PRIVATE and a.key != "receptionist",
             )
     return agents
 

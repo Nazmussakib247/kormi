@@ -7,6 +7,7 @@ from datetime import date
 
 from sqlalchemy import select
 
+from app import documents
 from app.agents import AGENTS, DEPARTMENTS
 from app.books import InvoiceIn, Line, new_invoice
 from app.db import Company, Lead, MapFile, Memory, MoneyEntry, Note, Place, Project, Run, Staff, Task, Thing, Ticket, ToolUse, make_session_factory
@@ -20,6 +21,7 @@ SENT_BACK = Review(approved=False, score=4, feedback="Name the exact next step."
 TOOL_USES = {
     "calculator": (dict(expression="1200 * 3"), "= 3600"),
     "search_memory": (dict(query="clinic owners"), "Clinic owners answer in the evening"),
+    "search_documents": (dict(query="paid leave"), "[Leave policy, part 1]"),
     "read_task": (dict(number=1), "The first finished document"),
     "list_leads": (dict(query="rina"), "Rina Fashion"),
     "read_lead": (dict(id=2), "Wants patients to book online"),
@@ -68,6 +70,7 @@ def office():
             db.add(Project(name="Clinic booking site", customer="Khulna Dental", status="running"))
             db.add(Ticket(person="Dr Hasan", email="hasan@example.com", message="The page is slow since Monday"))
             new_invoice(db, InvoiceIn(customer="Khulna Dental", lines=[Line(name="Website", quantity=1, price=25000)]))
+            documents.add_text(db, "Leave policy", "Everyone gets 14 days of paid leave a year.")
             db.add(MapFile(id=1, name="sample", places=1))
             db.add(Place(id="node/1", kind="dentist", name="Rupsha Dental", phone="01900000000", lat=22.82, lon=89.55))
             db.commit()

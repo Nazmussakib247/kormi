@@ -15,7 +15,7 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import config, mailer, office_api, places, routines
+from app import config, files_api, mailer, office_api, places, routines
 from app.agents import AGENTS, DEPARTMENTS
 from app.db import Email, ExamResult, Lead, Memory, Note, Place, Run, Task, Ticket, ToolUse, get_company, make_session_factory, now
 from app.demo import DemoLLM
@@ -403,6 +403,7 @@ def create_app(sessions=None, llm=None, start_worker=True):
         return {"ok": True}
 
     app.include_router(office_api.build(database, office), prefix="/api", dependencies=signed_in)
+    app.include_router(files_api.build(database, office), prefix="/api", dependencies=signed_in)
 
     @app.get("/invoice/{invoice_id}")
     def invoice_page(request: Request, invoice_id: int):

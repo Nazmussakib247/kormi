@@ -11,6 +11,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from app import config, routines
+from app import documents
 from app.books import InvoiceIn, Line, new_invoice, receive
 from app.db import Company, Lead, MoneyEntry, Project, Run, Staff, Thing, Ticket, make_session_factory
 from app.demo import DemoLLM
@@ -20,7 +21,16 @@ log = logging.getLogger("kormi.guests")
 
 # What a visitor may use. Anything that is not on this list is closed, also what gets added later.
 ALLOWED = re.compile(r"^/(api/(overview|company|leads(/\d+)?|memories(/\d+)?|runs(/\d+(/stop|/resume)?)?|tasks/\d+/decision|books/summary"
-                     r"|records/\w+(/\d+)?|invoices(/\d+(/payment)?)?|tickets(/\d+)?|picture|posts(/\d+(/publish)?)?|results)|invoice/\d+)$")
+                     r"|records/\w+(/\d+)?|invoices(/\d+(/payment)?)?|tickets(/\d+)?|picture|posts(/\d+(/publish)?)?|results|documents(/\d+)?|ask)|invoice/\d+)$")
+
+
+SAMPLES = [
+    ("Leave policy", "team", "Leave policy of the sample company.\nEveryone gets 14 days of paid leave a year. Ask for it at least 5 days before the first day.\n"
+     "Sick leave is up to 10 days a year. A doctor's note is needed after 2 days in a row.\nLeave that is not used by December ends on 31 December."),
+    ("Support terms", "public", "Support terms of the sample company.\nSupport is open from Sunday to Thursday, 10:00 to 18:00.\n"
+     "We answer a ticket within one working day. When a website is down we start within 2 hours.\n"
+     "Support covers fixes and updates. New pages and new functions are priced separately."),
+]
 
 
 class Office:
@@ -102,6 +112,10 @@ def fill(office):
         receive(db, invoice, 15000)
         run = Run(goal="Find small shops that need a website and prepare a first offer for them", demo=True)
         db.add(run)
+        db.commit()
+    with office.sessions() as db:
+        for name, level, text in SAMPLES:
+            documents.add_text(db, name, text, level)
         db.commit()
     office.llm.delay, delay = 0, office.llm.delay
     # Work ahead until the first decision, so the visitor finds the office busy and not empty.

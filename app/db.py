@@ -274,6 +274,26 @@ class Usage(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
 
 
+class Document(Base):
+    """A file with company knowledge. level says who may use it: public, team or management."""
+
+    __tablename__ = "documents"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    kind: Mapped[str] = mapped_column(String(10))
+    pages: Mapped[int] = mapped_column(Integer)
+    level: Mapped[str] = mapped_column(String(20), default="team")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class Passage(Base):
+    __tablename__ = "passages"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    document_id: Mapped[int] = mapped_column(ForeignKey("documents.id"), index=True)
+    page: Mapped[int] = mapped_column(Integer)
+    text: Mapped[str] = mapped_column(Text)
+
+
 class MoneyEntry(Base):
     """Money that came in or went out."""
 

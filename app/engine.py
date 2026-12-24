@@ -8,16 +8,16 @@ from typing import Literal
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
-from app import config, mailer, routines
+from app import config, documents, mailer, routines, usage
 from app.agents import AGENTS, CEO, DEPARTMENTS, WORKERS
 from app.code_checks import broken_python, leaked_secret, python_blocks
 from app.books import InvoiceIn, at_a_glance, new_invoice
-from app.db import Email, Lead, Memory, Note, Place, Post, Run, Task, Ticket, ToolUse, Usage, get_company, now
+from app.db import Email, Lead, Memory, Note, Place, Post, Run, Task, Ticket, ToolUse, get_company, now
 from app.llm import LLMError
 from app.picture import Picture
 from app.places import whatsapp_number
 from app.tables import wrong_total
-from app.tools import Context, about, label, tools_for, use
+from app.tools import Context, about, label, levels, tools_for, use
 
 log = logging.getLogger("kormi.engine")
 
@@ -128,17 +128,14 @@ class Engine:
             db.commit()
             return run.status == "running"
 
-    def calls_today(self, db):
-        return db.scalar(select(func.count()).select_from(Usage).where(Usage.created_at > now() - timedelta(days=1))) or 0
-
     def tasks(self, db, run_id):
         return db.scalars(select(Task).where(Task.run_id == run_id).order_by(Task.number)).all()
 
     def ask(self, db, run, role, activity, system, prompt, shape, check=None, agent=CEO, task_id=None):
         if run.calls >= config.MAX_CALLS_PER_RUN:
             raise LLMError(f"this run reached its limit of {config.MAX_CALLS_PER_RUN} AI calls")
-        if not run.demo and self.calls_today(db) >= config.MAX_CALLS_PER_DAY:
-            raise LLMError(f"the limit of {config.MAX_CALLS_PER_DAY} AI calls for one day is reached")
+        if not run.demo:
+            usage.check_limit(db)
         run.calls += 1
         run.activity = activity
         db.commit()
@@ -146,9 +143,7 @@ class Engine:
         try:
             answer = llm.ask(role, system, prompt, shape, check)
         finally:
-            for call in getattr(llm, "calls", []):
-                db.add(Usage(run_id=run.id, task_id=task_id, agent=agent, role=role, **call))
-            db.commit()
+            usage.record(db, llm, agent, role, run.id, task_id)
         # The owner may have pressed Stop while the model was thinking.
         db.refresh(run)
         if run.status == "stopped":
@@ -315,6 +310,12 @@ class Engine:
         approved = [t for t in tasks if t.status == "approved" and t.number not in task.depends_on]
         if approved:
             parts.append("Other approved tasks you can read: " + ", ".join(f"{t.number}. {t.title}" for t in approved))
+        readable = documents.visible(db, levels(agent))
+        if readable:
+            parts.append(
+                "Company documents you can search: " + ", ".join(d.name for d in readable)[:1500]
+                + "\nPut the source mark after what you take from them, like [Leave policy, page 2]. Only in the document, never in an email, message, reply or post."
+            )
         remembered = self.memories(db, run, agent)
         if remembered:
             parts.append(f"What you remember from earlier work:\n{remembered}")
@@ -323,9 +324,17 @@ class Engine:
             parts.append(f"It was sent back with this feedback. Fix every point:\n{task.feedback}")
 
         verb = "is revising" if task.version else "is working on"
+        given = "\n\n".join(parts)
+
+        def check(w):
+            found = db.scalars(select(ToolUse.result).where(ToolUse.task_id == task.id, ToolUse.role == "worker", ToolUse.ok)).all()
+            wrong = documents.unknown_mark(w.document, "\n".join([given, *found]))
+            if wrong:
+                return f"{wrong} is not a passage you have seen. Use search_documents, and copy the mark it gives"
+            return self.check_work(db, agent, w)
+
         result = self.think(
-            db, run, task, agent, "worker", f"{agent.name} {verb}: {task.title}"[:200], system, "\n\n".join(parts),
-            WorkStep, lambda w: self.check_work(db, agent, w),
+            db, run, task, agent, "worker", f"{agent.name} {verb}: {task.title}"[:200], system, given, WorkStep, check,
         )
         task.output = result.model_dump(mode="json")
         task.version += 1
@@ -434,7 +443,7 @@ class Engine:
             parts.append(f"Records of the leads in this work:\n{self.lead_records(db, task.output['actions'])}")
         used = db.scalars(select(ToolUse).where(ToolUse.task_id == task.id, ToolUse.role == "worker", ToolUse.version == task.version)).all()
         if used:
-            parts.append("Tools the author used:\n" + "\n".join(f"- {u.tool}: {u.result[:300]}" for u in used))
+            parts.append("Tools the author used:\n" + "\n".join(f"- {u.tool}: {u.result[:5000 if u.tool == 'search_documents' else 300]}" for u in used))
         notes = db.scalars(select(Memory.text).where(Memory.task_id == task.id, Memory.active.is_(False))).all()
         if notes:
             parts.append("If you approve, the author will also remember this for later goals. It must be true and useful:\n"
