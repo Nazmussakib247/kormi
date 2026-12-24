@@ -22,6 +22,7 @@ def env(name, default=""):
 
 
 APP_NAME = env("APP_NAME", "Kormi")
+COMPANY_NAME = env("COMPANY_NAME", "NeXora Technologies")
 OWNER_PASSWORD = env("OWNER_PASSWORD")
 # A random key still works, but every restart signs the owner out.
 SECRET_KEY = env("SECRET_KEY") or secrets.token_hex(32)

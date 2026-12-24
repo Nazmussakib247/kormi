@@ -250,8 +250,9 @@ def create_app(sessions=None, llm=None, start_worker=True):
     def start_run(data: RunIn, db=Depends(database)):
         if db.scalar(select(Run.id).where(Run.status.in_(OPEN_RUNS)).limit(1)):
             raise HTTPException(409, "The team is still on another goal. Finish or stop it first.")
-        if not get_company(db).name:
-            raise HTTPException(409, "Fill in the Company page first, so the agents know who they work for.")
+        company = get_company(db)
+        if not (company.name and company.services):
+            raise HTTPException(409, "Write your services on the Company page first, so the agents know what you sell.")
         run = Run(goal=data.goal.strip(), demo=llm.demo)
         db.add(run)
         db.commit()

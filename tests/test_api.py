@@ -78,6 +78,11 @@ def test_goal_needs_a_company_and_only_one_runs_at_a_time(owner):
     assert owner.post("/api/runs", json=goal).status_code == 409
 
 
+def test_company_starts_with_its_name(owner):
+    assert owner.get("/api/overview").json()["company"]["name"] == "NeXora Technologies"
+    assert owner.get("/api/public").json()["name"] == "NeXora Technologies"
+
+
 def test_whole_demo_run(owner):
     owner.put("/api/company", json=COMPANY)
     owner.post("/api/leads", json={"company": "Shop", "person": "Rina", "email": "rina@example.com",

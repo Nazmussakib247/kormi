@@ -152,7 +152,7 @@ def make_session_factory(url=None):
 def get_company(db):
     company = db.get(Company, 1)
     if company is None:
-        company = Company(id=1)
+        company = Company(id=1, name=config.COMPANY_NAME)
         db.add(company)
         db.commit()
     return company
