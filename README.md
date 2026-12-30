@@ -6,6 +6,10 @@ A small IT company run by AI agents, where every piece of work is checked by a s
 
 Demo video (NeXora Technologies is the invented demo company).
 
+[![Kormi tutorial: run 54 AI agents on your PC](docs/images/tutorial-thumbnail.jpg)](https://youtu.be/JOW0DKkHXUU)
+
+*Watch the setup tutorial on YouTube.*
+
 ![A goal moves through the company](docs/images/demo.gif)
 
 *The video and the pictures were recorded in demo mode. The company, its customers and the answers are sample data.*
