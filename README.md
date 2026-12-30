@@ -72,24 +72,41 @@ app/
   api/         routes for records, files and settings
   static/      the pages
 tests/         one file per part, and one per department
+start.py       installs and starts everything on your own computer
 docs/guide.md  how every part works
 ```
 
 ## Setup
 
-You need Python 3.12 or newer.
+You need Python 3.12 or newer. On Windows, tick "Add python.exe to PATH" when you install it.
 
-```
-git clone https://github.com/Nazmussakib247/kormi.git
-cd kormi
-python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-cp .env.example .env             # Windows: copy .env.example .env
-python run.py
-```
+**The short way.** Get the code with `git clone` or "Download ZIP", unpack it, and start this file in the folder:
 
-Write a password after `OWNER_PASSWORD=` in `.env`, then open http://localhost:8000.
+- Windows: double click `start.bat`
+- Mac or Linux: `python3 start.py`
+
+It installs the packages, asks you to choose a password and opens the browser. Use the same file every time you start Kormi.
+
+**Step by step.**
+
+1. Get the code and install the packages.
+
+   ```
+   git clone https://github.com/Nazmussakib247/kormi.git
+   cd kormi
+   python -m venv .venv
+   source .venv/bin/activate        # Windows: .venv\Scripts\activate
+   pip install -r requirements.txt
+   cp .env.example .env             # Windows: copy .env.example .env
+   ```
+
+2. Open `.env` and write a password after `OWNER_PASSWORD=`. The app does not start without it.
+
+3. Start the app and open http://localhost:8000.
+
+   ```
+   python run.py
+   ```
 
 Without an AI service the app runs in demo mode with prepared answers. To get real work, open Company, then AI services, and add a key. Set `DEMO_FOR_VISITORS=true` to show a "Try the demo" button with sample data.
 
