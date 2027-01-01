@@ -130,6 +130,6 @@ The tests use prepared answers, so they check the app and not the quality of an 
 
 ## License
 
-[MIT](LICENSE). Libraries, fonts and map data have their own licenses, see [THIRD_PARTY.md](THIRD_PARTY.md).
+Licensed under the [GNU Affero General Public License v3.0](LICENSE). If you share this code or a changed version, or run it as a network service, you must release your source code under the same license.
 
-Built by [Nazmus Sakib](https://nazmussakib.tech)
+Libraries, fonts and map data have their own licenses, see [THIRD_PARTY.md](THIRD_PARTY.md).
